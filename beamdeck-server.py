@@ -664,6 +664,123 @@ def ensure_screen_file(key, src, is_stream):
     threading.Thread(target=screen_worker, args=(key, src, is_stream), daemon=True).start()
 
 
+# ---------------------------------------------------------------- updates of the packaged Windows app
+# A newer version is looked for among the project's releases and offered in the window. It is only installed when
+# the player presses Update: the new setup is downloaded, checked against the checksum GitHub publishes for it,
+# and run over the installed app, which opens again afterwards. Settings and files are kept.
+REPO = "Eagle10021/BeamDeck"
+SETUP_NAME = "BeamDeck-Setup.exe"
+UPDATE_EVERY = 6 * 3600
+update = {"state": "idle", "release": None, "progress": 0, "error": "", "checked": 0.0}
+update_lock = threading.Lock()
+
+
+def version_tuple(tag):
+    m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", str(tag).strip())
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def newest_release(releases, current):
+    """The newest release above `current` that carries a setup file with a checksum, or None. Only plain version
+    tags count: the Real Routes Android app's releases (v0.5.1-realroutes) are not versions of BeamDeck."""
+    have, best = version_tuple(current), None
+    if have is None:
+        return None
+    for r in releases:
+        tag = str(r.get("tag_name", ""))
+        number = version_tuple(tag)
+        if not tag.startswith("v") or not number or r.get("draft") or r.get("prerelease") or number <= have:
+            continue
+        for a in r.get("assets", []):
+            url, digest = str(a.get("browser_download_url", "")), str(a.get("digest") or "")
+            if a.get("name") == SETUP_NAME and re.fullmatch(r"sha256:[0-9a-f]{64}", digest) \
+                    and url.startswith(f"https://github.com/{REPO}/releases/download/"):
+                if best is None or number > best["number"]:
+                    best = {"number": number, "version": tag[1:], "url": url, "sha256": digest[7:],
+                            "size": int(a.get("size") or 0), "page": f"https://github.com/{REPO}/releases/tag/{tag}"}
+    return best
+
+
+def update_status():
+    r = update["release"] or {}
+    return {"supported": FROZEN, "current": app_version(), "state": update["state"], "progress": update["progress"],
+            "error": update["error"], "version": r.get("version", ""), "page": r.get("page", "")}
+
+
+def update_changed():
+    broadcast({"type": "update", **update_status()})
+
+
+def update_check(force=False):
+    if not FROZEN:
+        return update_status()
+    with update_lock:
+        busy = update["state"] in ("downloading", "installing")
+        if not busy and (force or time.time() - update["checked"] > UPDATE_EVERY):
+            try:
+                request = urllib.request.Request(f"https://api.github.com/repos/{REPO}/releases?per_page=30",
+                                                 headers={"User-Agent": "BeamDeck",
+                                                          "Accept": "application/vnd.github+json"})
+                with urllib.request.urlopen(request, timeout=20) as r:
+                    releases = json.load(r)
+                update["release"] = newest_release(releases, app_version())
+                update.update(state="available" if update["release"] else "current", error="", checked=time.time())
+            except Exception as e:                    # offline, or GitHub's hourly limit: tried again later
+                update.update(state="error", error=f"Couldn't check for updates ({str(e)[:120]})")
+    return update_status()
+
+
+def download_setup(release):
+    """Downloads the release's setup file. Returns its path once it matches the published checksum."""
+    folder = os.path.join(DATA_DIR, "update")
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, SETUP_NAME)
+    digest, done = hashlib.sha256(), 0
+    request = urllib.request.Request(release["url"], headers={"User-Agent": "BeamDeck"})
+    with urllib.request.urlopen(request, timeout=60) as r, open(path + ".part", "wb") as f:
+        while chunk := r.read(1 << 20):
+            digest.update(chunk)
+            f.write(chunk)
+            done += len(chunk)
+            percent = min(99, done * 100 // release["size"]) if release["size"] else 0
+            if percent != update["progress"]:
+                update["progress"] = percent
+                update_changed()
+    if digest.hexdigest() != release["sha256"]:
+        os.remove(path + ".part")
+        raise OSError("the download didn't match its checksum, so it was not run")
+    os.replace(path + ".part", path)
+    return path
+
+
+def run_setup(path):
+    # Setup stops this helper and everything it started. "start" runs it through a command prompt that exits at
+    # once, so setup is not counted as one of the helper's own programs.
+    subprocess.Popen(["cmd", "/c", "start", "", path, "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/RELAUNCH=1"],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def update_worker(release):
+    try:
+        path = download_setup(release)
+        update.update(state="installing", progress=100)
+        update_changed()
+        run_setup(path)
+        time.sleep(120)                               # setup stops this helper well before this
+        raise OSError("setup didn't finish: run it from " + path)
+    except Exception as e:
+        update.update(state="error", error=f"The update failed: {str(e)[:200]}", checked=0.0)
+        update_changed()
+
+
+def update_install():
+    with update_lock:
+        if FROZEN and update["state"] == "available" and update["release"]:
+            update.update(state="downloading", progress=0, error="")
+            threading.Thread(target=update_worker, args=(update["release"],), daemon=True).start()
+    return update_status()
+
+
 # ---------------------------------------------------------------- game link (UDP)
 udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 udp.bind(("127.0.0.1", MY_UDP))
@@ -2481,7 +2598,7 @@ class H(BaseHTTPRequestHandler):
             if ws.window:
                 windows.append(ws)
             try:
-                ws.send(json.dumps({"type": "hello", "screens": player["screens"]}))
+                ws.send(json.dumps({"type": "hello", "screens": player["screens"], "version": app_version()}))
                 ws.send(json.dumps({"type": "aa", "state": aa["state"], "error": aa["error"], "on": aa["want"]}))
                 ws.send(json.dumps({"type": "gamemap", "on": player.get("gamemap", False)}))
                 ws.send(json.dumps({"type": "look", **look}))
@@ -2585,6 +2702,8 @@ class H(BaseHTTPRequestHandler):
             return self.json({"apps": list_apps(), "selected": appcap["key"]})
         if u.path == "/config":
             return self.json(config_public())
+        if u.path == "/update":
+            return self.json(update_check(force=q.get("force") == "1"))
         if u.path == "/livegps":
             return self.json(livegps_status())
         if u.path.startswith("/lib/"):
@@ -2629,6 +2748,8 @@ class H(BaseHTTPRequestHandler):
             return self.json({"error": "bad json"}, 400)
         if u.path == "/config":
             return self.json(config_update(body))
+        if u.path == "/update/install":
+            return self.json(update_install())
         if u.path.startswith("/routes/"):
             return self.routes("POST", u, {}, body)
         if u.path == "/open-routes":                 # the Bus tab's "Open Real Routes"

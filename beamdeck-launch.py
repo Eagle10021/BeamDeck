@@ -102,10 +102,13 @@ def raise_window(wait=0):
 def main():
     if WINDOWS and helper_up() and raise_window():
         return
-    if not helper_up() and not start_helper():
-        log = os.path.join(DATA, "helper.log") if WINDOWS else "journalctl --user -u beamdeck"
-        hint = "" if FROZEN else " (is ffmpeg installed? see the docs)"
-        fail(f"The helper didn't start{hint}. Its output: {log}")
+    if not helper_up():
+        if not start_helper():
+            log = os.path.join(DATA, "helper.log") if WINDOWS else "journalctl --user -u beamdeck"
+            hint = "" if FROZEN else " (is ffmpeg installed? see the docs)"
+            fail(f"The helper didn't start{hint}. Its output: {log}")
+        if WINDOWS and raise_window():            # a window left open, for example across an update: it reconnects
+            return
     browser = find_browser()
     if not browser:
         fail(f'No Chromium-based browser found (set "browser" in {CONFIG})')

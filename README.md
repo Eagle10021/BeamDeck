@@ -52,7 +52,7 @@ BeamDeck has three parts: a small **helper** program, a **control window** (wher
 4. Tick **Android Auto** if you want your phone on the car's screen (this downloads Google's head unit and `adb`).
 5. Open **BeamDeck** from the Start menu and follow [First Run](#first-run).
 
-No Python, PowerShell, administrator rights or other tools are needed. The setup includes everything BeamDeck uses (ffmpeg, yt-dlp, which keeps itself up to date, Deno, offline speech and head tracking) and puts the game mod into BeamNG's folder. **To update**, run the newer setup over the old one. An earlier `install.ps1` installation is taken over, and its settings are kept.
+No Python, PowerShell, administrator rights or other tools are needed. The setup includes everything BeamDeck uses (ffmpeg, yt-dlp, which keeps itself up to date, Deno, offline speech and head tracking) and puts the game mod into BeamNG's folder. **To update**, press **Update** when the BeamDeck window offers a newer version (it checks the [Releases](../../releases) page, verifies the download and keeps your settings), or run the newer setup over the old one. An earlier `install.ps1` installation is taken over, and its settings are kept.
 
 <details>
 <summary><b>Optional on Windows: sound from other apps and from Android Auto</b></summary>
@@ -458,7 +458,7 @@ GitHub Actions builds `BeamDeck-Setup.exe` on every push that changes the app (d
 git tag v1.0.0 && git push origin v1.0.0
 ```
 
-On a Windows PC: `py -3.12 -m pip install pyinstaller piper-tts mediapipe`, install Inno Setup 6, then `py -3.12 windows/build.py`. `python3 tests/test_requests.py` checks which requests the helper accepts.
+On a Windows PC: `py -3.12 -m pip install pyinstaller piper-tts mediapipe`, install Inno Setup 6, then `py -3.12 windows/build.py`. `python3 tests/test_requests.py` checks which requests the helper accepts, and `python3 tests/test_update.py` how updates are chosen and verified.
 
 ## About This Project
 

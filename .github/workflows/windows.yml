@@ -42,6 +42,9 @@ jobs:
           $version = (Get-Content VERSION).Trim()
           if ("v$version" -ne "$env:GITHUB_REF_NAME") { throw "The tag $env:GITHUB_REF_NAME does not match VERSION ($version)" }
 
+      - name: Check the helper's logic
+        run: python tests/test_update.py
+
       - name: Build
         run: python windows/build.py
 
@@ -70,6 +73,35 @@ jobs:
           } finally {
             Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
             Get-Content helper.log, helper-errors.log -ErrorAction SilentlyContinue
+          }
+
+      - name: Test that an update replaces the running app and opens it again
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\BeamDeck"
+          $setup = (Resolve-Path windows\dist\BeamDeck-Setup.exe).Path
+          # started from inside the installed helper, as the Update button does it
+          @"
+          import runpy, sys, time
+          server = runpy.run_path(sys.argv[1], run_name="beamdeck_update_test")
+          server["run_setup"](r"$setup")
+          time.sleep(300)
+          "@ | Set-Content update-test.py
+          $env:BEAMDECK_UDP = "0"
+          $old = Start-Process "$app\BeamDeckHelper.exe" -ArgumentList "--run", "$PWD\update-test.py", "$app\_internal\app\beamdeck-server.py" -PassThru -NoNewWindow
+          Remove-Item Env:\BEAMDECK_UDP
+          try {
+            if (-not $old.WaitForExit(180000)) { throw "Setup did not stop the running helper" }
+            $answer = $null
+            foreach ($i in 1..180) {
+              Start-Sleep 1
+              try { $answer = Invoke-RestMethod http://127.0.0.1:47130/update; break } catch {}
+            }
+            if (-not $answer) { throw "BeamDeck did not open again after the update" }
+            if ($answer.current -ne (Get-Content VERSION).Trim()) { throw "Unexpected version $($answer.current)" }
+            Write-Host "Updated and reopened: version $($answer.current), update state $($answer.state)"
+          } finally {
+            Get-Process BeamDeckHelper, BeamDeck, BeamDeck-Setup* -ErrorAction SilentlyContinue | Stop-Process -Force
+            Get-Content "$env:LOCALAPPDATA\BeamDeck\launcher.log", "$env:LOCALAPPDATA\BeamDeck\helper.log" -ErrorAction SilentlyContinue
           }
 
       - uses: actions/upload-artifact@v7

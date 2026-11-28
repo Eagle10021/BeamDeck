@@ -1248,6 +1248,14 @@
   </nav>
 
   <main>
+    <div class="card" id="updateCard" style="display:none;margin-bottom:10px">
+      <div id="updText"></div>
+      <div class="row">
+        <button id="updNow" class="primary">Update</button>
+        <button id="updLater">Later</button>
+        <a id="updNotes" class="hint" target="_blank" rel="noopener">What's new</a>
+      </div>
+    </div>
     <!-- ======================= PLAY: links and video ======================= -->
     <section id="tab-play">
       <div class="card">
@@ -1740,6 +1748,14 @@
         <div class="row"><button id="cfSave" class="primary">Save Configuration</button></div>
         <div class="hint">Changing the BeamNG user folder takes effect after restarting the helper.</div>
       </div>
+
+      <div class="card" id="aboutCard" style="display:none">
+        <div class="card-head">
+          <h2 class="card-title">Updates</h2>
+        </div>
+        <div class="hint" id="updStatus"></div>
+        <div class="row"><button id="updCheck">Check for updates</button></div>
+      </div>
     </section>
   </main>
 
@@ -1929,6 +1945,38 @@
     document.querySelectorAll("nav button").forEach(b => b.onclick = () => showTab(b.dataset.tab))
     showTab(new URLSearchParams(location.search).get("tab") || opts.tab)
 
+    // ---------------- updates (the Windows setup) ----------------
+    let pageVersion = null, updateLater = ""
+    function onUpdate(u) {
+      if (!u.supported) return
+      $("aboutCard").style.display = ""
+      const busy = u.state === "downloading" || u.state === "installing"
+      const offered = (u.state === "available" && u.version !== updateLater) || busy
+      $("updateCard").style.display = offered || (u.state === "error" && u.version) ? "" : "none"
+      $("updText").textContent = u.state === "downloading" ? `Downloading BeamDeck ${u.version}… ${u.progress}%`
+        : u.state === "installing" ? "Installing the update. BeamDeck closes for a moment and comes back."
+        : u.state === "error" ? u.error : `BeamDeck ${u.version} is available (you have ${u.current}).`
+      $("updNow").style.display = u.state === "available" ? "" : "none"
+      $("updLater").style.display = busy ? "none" : ""
+      $("updNotes").href = u.page
+      $("updNotes").style.display = u.page && !busy ? "" : "none"
+      $("updStatus").textContent = `Version ${u.current}. ` + (u.state === "available" ? `${u.version} is available.`
+        : u.state === "current" ? "This is the newest version." : u.state === "error" ? u.error : "")
+      $("updLater").onclick = () => { updateLater = u.version; $("updateCard").style.display = "none" }
+    }
+    $("updNow").onclick = () => {
+      if (!confirm("Update BeamDeck now? It restarts, which stops what is playing and ends a Real Routes shift or job. Restart BeamNG afterwards to load the new game mod.")) return
+      fetch("/update/install", { method: "POST", body: "{}" }).then(r => r.json()).then(onUpdate)
+    }
+    $("updCheck").onclick = () => {
+      updateLater = ""
+      $("updStatus").textContent = "Checking…"
+      fetch("/update?force=1").then(r => r.json()).then(onUpdate)
+    }
+    const checkUpdate = () => fetch("/update").then(r => r.json()).then(onUpdate).catch(() => { })
+    checkUpdate()
+    setInterval(checkUpdate, 3600 * 1000)
+
     // ---------------- websocket to helper ----------------
     function connect() {
       ws = new WebSocket("ws://" + location.host + "/ws")
@@ -1941,7 +1989,12 @@
           return drawAA(new Blob([new Uint8Array(e.data, 1)], { type: "image/jpeg" }))
         }
         const m = JSON.parse(e.data)
-        if (m.type === "hello" || m.type === "screensState") { screensOn = !!(m.screens ?? m.on); renderToggles() }
+        if (m.type === "hello") {                // a different version after an update: load the new window
+          if (pageVersion !== null && m.version !== pageVersion) return location.reload()
+          pageVersion = m.version || ""
+        }
+        if (m.type === "update") onUpdate(m)
+        else if (m.type === "hello" || m.type === "screensState") { screensOn = !!(m.screens ?? m.on); renderToggles() }
         else if (m.type === "game") onGame(m)
         else if (m.type === "aa") onAA(m)
         else if (m.type === "look") ["brightness", "contrast", "saturation", "gamma", "tint"].forEach(k => $("lk_" + k).value = m[k])

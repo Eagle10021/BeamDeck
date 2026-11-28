@@ -45,12 +45,19 @@ Name: "{userdesktop}\BeamDeck"; Filename: "{app}\BeamDeck.exe"; Tasks: desktopic
 Filename: "{app}\BeamDeckHelper.exe"; Parameters: "--install-mod"; StatusMsg: "Adding the BeamNG mod..."; Flags: runhidden
 Filename: "{app}\BeamDeckHelper.exe"; Parameters: "--get-android-auto"; StatusMsg: "Downloading Android Auto's files from Google..."; Tasks: androidauto; Flags: runhidden
 Filename: "{app}\BeamDeck.exe"; Description: "Open BeamDeck"; Flags: postinstall nowait skipifsilent
+; an update started from BeamDeck's window runs silently and opens BeamDeck again
+Filename: "{app}\BeamDeck.exe"; Flags: nowait; Check: Relaunch
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /T /IM BeamDeckHelper.exe"; Flags: runhidden; RunOnceId: "StopHelper"
 Filename: "{app}\BeamDeckHelper.exe"; Parameters: "--remove-mod"; Flags: runhidden; RunOnceId: "RemoveMod"
 
 [Code]
+function Relaunch: Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
+end;
+
 // A running helper holds files open. An earlier script install (install.ps1) has its own helper, which would
 // keep answering on BeamDeck's port with the old version, so it is stopped too.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
