@@ -1,0 +1,16 @@
+BeamDeck for Windows includes these programs and libraries, each under its own licence:
+
+FFmpeg (ffmpeg.exe, ffprobe.exe)   GPL v3, "release essentials" build by gyan.dev
+    Licence and build notes: ffmpeg-LICENSE, ffmpeg-README.txt
+    Source code: https://ffmpeg.org/download.html and https://www.gyan.dev/ffmpeg/builds/
+yt-dlp (yt-dlp.exe)                Unlicense, https://github.com/yt-dlp/yt-dlp
+Deno (deno.exe)                    MIT, https://github.com/denoland/deno
+Python and its standard library    PSF licence, https://www.python.org
+Piper (piper-tts)                  GPL v3, https://github.com/OHF-Voice/piper1-gpl
+ONNX Runtime                       MIT, https://github.com/microsoft/onnxruntime
+MediaPipe                          Apache 2.0, https://github.com/google-ai-edge/mediapipe
+OpenCV                             Apache 2.0, https://github.com/opencv/opencv-python
+MapLibre GL JS                     BSD 3-Clause, https://github.com/maplibre/maplibre-gl-js
+
+Downloaded on the user's request and not included in this package:
+Android Auto Desktop Head Unit and Android SDK Platform-Tools, from Google, under Google's terms.

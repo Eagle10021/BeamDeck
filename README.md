@@ -15,8 +15,13 @@
 </p>
 
 <p align="center">
+  <a href="../../releases"><img src="https://img.shields.io/badge/Download-BeamDeck--Setup.exe-2ea043?style=for-the-badge&logo=windows&logoColor=white" alt="Download BeamDeck-Setup.exe for Windows"></a>
+  <a href="#linux"><img src="https://img.shields.io/badge/Install_on-Linux-444444?style=for-the-badge&logo=linux&logoColor=white" alt="Install on Linux"></a>
+</p>
+
+<p align="center">
+  <a href="#install"><b>Install</b></a> ·
   <a href="#features"><b>Features</b></a> ·
-  <a href="#setup"><b>Setup</b></a> ·
   <a href="#android-auto-setup"><b>Android Auto</b></a> ·
   <a href="#multiplayer-setup-beammp"><b>Multiplayer</b></a> ·
   <a href="#real-routes-setup"><b>Real Routes</b></a> ·
@@ -29,10 +34,79 @@
   &nbsp;
   <img src="screenshots/window-car-tab.png" alt="The BeamDeck window on its Car tab: car screens, car audio, bass shake, multiplayer sharing, voice chat and Android Auto controls" width="27%">
 </p>
-<p align="center"><sub>Left: Android Auto from a phone on a car's dash, with the game's map in the Maps pane. 
+<p align="center"><sub>Left: Android Auto from a phone on a car's dash, with the game's map in the Maps pane.
 Right: the BeamDeck window, Car tab.</sub></p>
 
-BeamDeck has three parts: a small **helper** program, a **control window** (an app-style browser window, where things are picked and where the sound plays) and a **BeamNG mod** (it puts the picture on the car's screens and reports where the car and camera are, so the sound behaves like it comes from the car). An optional **relay** connects players on a BeamMP server.
+BeamDeck has three parts: a small **helper** program, a **control window** (where things are picked and where the sound plays) and a **BeamNG mod** (it puts the picture on the car's screens and reports where the car and camera are, so the sound behaves like it comes from the car). An optional **relay** connects players on a BeamMP server.
+
+## Install
+
+> [!NOTE]
+> BeamDeck is **its own window on your computer**, next to the game. It does **not** add an app to BeamNG's in-game UI apps list.
+
+### Windows
+
+1. Start BeamNG.drive once, if you never have, so that its user folder exists. Then close it.
+2. Download **`BeamDeck-Setup.exe`** from the [Releases](../../releases) page and run it.
+3. The setup is not code-signed, so Windows may say **"Windows protected your PC"**. Choose **More info → Run anyway**.
+4. Tick **Android Auto** if you want your phone on the car's screen (this downloads Google's head unit and `adb`).
+5. Open **BeamDeck** from the Start menu and follow [First Run](#first-run).
+
+No Python, PowerShell, administrator rights or other tools are needed. The setup includes everything BeamDeck uses (ffmpeg, yt-dlp, which keeps itself up to date, Deno, offline speech and head tracking) and puts the game mod into BeamNG's folder. **To update**, run the newer setup over the old one. An earlier `install.ps1` installation is taken over, and its settings are kept.
+
+<details>
+<summary><b>Optional on Windows: sound from other apps and from Android Auto</b></summary>
+
+<br>
+
+Install [VB-CABLE](https://vb-audio.com/Cable/), and copy NirSoft's [`svcl.exe`](https://www.nirsoft.net/utils/sound_volume_command_line.html) into `%LOCALAPPDATA%\BeamDeck` (paste that into Explorer's address bar). Keep your normal speakers or headphones as the default output device. Without these, everything else works; only **App sound** and Android Auto's sound are missing.
+
+</details>
+
+<details>
+<summary><b>Windows from the source files</b> (for development; most players should use the setup above)</summary>
+
+<br>
+
+Download or clone this repository, then in PowerShell:
+
+```powershell
+winget install Python.Python.3.12 Gyan.FFmpeg yt-dlp.yt-dlp
+cd "$env:USERPROFILE\Downloads\BeamDeck"      # the folder that holds install.ps1, not System32
+powershell -ExecutionPolicy Bypass -File install.ps1                # add -AndroidAuto to download the head unit
+```
+
+Use Python from python.org (the `winget` line above), not the Microsoft Store one. `svcl.exe` goes into `%LOCALAPPDATA%\BeamDeck\app`.
+
+</details>
+
+### Linux
+
+| For | Needs |
+| :--- | :--- |
+| **Always** | Python 3, `ffmpeg`, `yt-dlp`, a Chromium-based browser (Edge, Chrome, Chromium, Brave or Vivaldi) |
+| **App sound** | PipeWire or PulseAudio (`pactl`); `playerctl` for the song title |
+| **Android Auto** | An Android phone; `adb` (android-tools), `Xvfb`, `xdotool`, `libc++`, `bsdtar` (for the download), USB access to the phone (e.g. the `android-udev` rules) |
+
+```sh
+git clone <this repository> BeamDeck && cd BeamDeck
+./install.sh                                   # helper, window, launcher, icon, user service, BeamNG mod, head unit
+systemctl --user enable --now beamdeck         # start the helper now and at login
+```
+
+If BeamNG's user folder isn't found: `BEAMNG_USERFOLDER=/path/to/BeamNG.drive/current ./install.sh`.
+
+The installers find BeamNG's user folder, also a moved one (from `BeamNG.drive.ini`).
+
+### First Run
+
+1. Open **BeamDeck** from the Start menu or app menu. **Leave its window open while playing**, since the sound comes from it.
+2. Start BeamNG (restart it if it was already running, so it loads the mod). The dot at the top right of the window turns green with the car's name once the game is connected.
+3. **Settings** tab: add music folders, a Navidrome server, or a different browser or BeamNG folder if needed, then **Save**.
+4. **Car** tab: turn on **Car screens** (the picture on the car's screens) and **Car audio** (the sound coming from the car instead of plainly from the speakers).
+5. **Play** tab: paste a link and press **Play**, or pick music in the **Music** tab.
+
+**TV prop (optional):** in BeamNG's vehicle selector, pick **TV** and its **BeamDeck** configuration. With **Car screens** on, it shows the same as the car's screen.
 
 ## Features
 
@@ -96,74 +170,47 @@ Heavy bass physically moves the car: the doors flex in and out and lids buzz (ab
 
 ### Real Routes
 
-A driving job inside BeamDeck, on **BeamNG.Earth** (real streets) or any regular map:
+Driving jobs inside BeamDeck, on **BeamNG.Earth** (real streets) or any regular map, run from a tablet, phone or second screen.
 
-* **Bus:** drive real transit routes from a GTFS feed (OC Transpo by default): stops, timetable, passengers getting on and off, stop requests, a score for timekeeping and comfort, and the bus's own destination signs. On regular maps that come with bus lines (West Coast USA, East Coast USA, Italy, Utah, Jungle Rock Island), the map's own lines are offered instead, so BeamNG.Earth isn't needed, with a timetable worked out from each line's length (a bus every 15 minutes).
-* **Announcements:** the tablet calls out the next stop, and the route and destination when people get on, like a real bus. Riders speak their lines out loud, each in their own voice.
-* **Rides:** a ride-share shift. Riders (alone or in groups of two or three) ask for trips, you pick them up and drop them off, and they rate the pickup time, the trip time, smoothness and safety. Some trips are long runs across town or airport runs, fares surge at rush hour and late at night, and now and then a rider changes their destination on the way. Emergency riders only care about getting there fast (a medical emergency to a hospital doesn't mind anything else), and when one gets in, the tablet and Android Auto maps switch to an emergency mode: a flash, a banner, the whole route drawn in red, red and blue light at the edges until the drop-off. Open the console with `#demo-emergency` at the end of its address to see it without driving. Going offline shows a summary of the shift; fares, tips, a history, a day-by-day record and a driver profile are kept between sessions.
-* **Freight:** trucking jobs on BeamNG.Earth, picked from a job board like Euro Truck Simulator's. The tablet lists generated jobs round a market town you choose (local, regional and long-haul, between real towns anywhere in the world, with the Ottawa to Toronto corridor and every town on the 416 and 401 between them built in) and themed scenarios: the 450 km Ottawa to Toronto Express, a Corridor run with several drops in Brockville, Kingston, Belleville and on, a fuel run, last-mile parcels, a concrete rush, a log haul, a port run, a milk run, steel from the mill, and a European drawbar combination. Pickups and drop-offs are real businesses found through BeamNG.Earth. A job starts with the truck set down 1.5 to 2.6 km from the pickup (or at it, with the switch on the Jobs page): drive there, stop in the pickup area and stand still while it loads. The trailer is hooked on then, or a rigid truck gets one of its own built-in loads: a flatbed's steel pipes, wood planks, marble block or storage boxes, a box body's pallets, a tipper's rocks, a tanker's diesel, petrol, milk or water, picked to match the cargo and the part whose weight is nearest the job's. The clock starts once it is loaded, and at each drop you stand still for a few seconds while it is unloaded. You pick any truck the game has, stock or mod, and BeamDeck spawns it at the pickup with a trailer that fits its hitch: the T-Series, MD-Series, Percheron (with the FPU European trailers first), box trucks, dump trucks, mixers, vans and pickups. A custom planner builds your own route through any towns. The cargo is scored on smooth driving (hard braking and corners, hits, a trailer that comes unhooked), speeding and time, and pays accordingly. Every job has an hour of spare time on top of the driving time (up to two on a long haul), and the clock stops while the game is paused. Speeding fines, cargo damage and lateness are each a rule you can switch off, like in Euro Truck Simulator 2 and American Truck Simulator.
-* **Freight multiplayer:** drivers on the same Tailscale network share one job board, so friends see and take the same jobs. Open a **convoy** on a job, give friends its four-letter code, and everyone who hauls that job together earns 5% more per extra driver (up to 20%). See who is online and what they are hauling, set the GPS to a friend to meet up, take the job a friend is on with one tap, and talk on the radio. It runs on a small hub next to the music relay (see *Run the Relay*).
-* **Truck control panel:** while a freight job runs, the tablet shows the map with directions beside live truck stats (speed and limit, rpm, gear, load, coolant and oil temperature, fuel, weight, trailer, trip, odometer, cruise, retarder, parking brake) and the truck's own controls: retarder and engine brake levels, parking brake, cruise control, front, rear and inter-axle diff locks, transfer case, lift axle, fifth wheel and eye hitch release, trailer air, dump bed and concrete mixer. A tap on **PTO** switches the engine speed high or low for hydraulic work, and holding it opens a slider to set the exact rpm. Only the controls the truck actually has are shown.
-* **Riders:** 100 built-in people, plus anyone you add from the console with a name and a picture (friends, characters). The driver has a profile with an uploaded picture.
-* **Riders you can see:** people wait at the roadside as cards (and 3D models, if you make them), and sit in the car as its own seat occupants. Any seat can also be filled by hand, the driver's included.
-* **Tablet console:** a web page for a tablet or second screen: route picker, live map (heading-up or 3D chase view) with the route and destination, ride offers, history, profile, seats, and a music bar.
-* **Android Auto app:** a small Android app that shows the same map, route and turn-by-turn directions on Android Auto, on the car's dash, in step with the tablet.
+**Bus**
+* Drive real transit routes from a GTFS feed (OC Transpo by default): stops, timetable, passengers getting on and off, stop requests, a score for timekeeping and comfort, and the bus's destination signs.
+* On regular maps that come with bus lines (West Coast USA, East Coast USA, Italy, Utah, Jungle Rock Island), the map's own lines are offered, so BeamNG.Earth isn't needed. Timetables are worked out from each line's length, with a bus every 15 minutes.
+
+**Rides**
+* A ride-share shift: riders, alone or in groups of two or three, ask for trips and rate the pickup time, trip time, smoothness and safety.
+* Long runs and airport runs, surge fares at rush hour and late at night, and now and then a rider changes destination on the way.
+* **Emergency riders** only care about getting there fast. The tablet and Android Auto maps switch to an emergency mode with a flash, a banner, the route in red and red and blue light at the edges. (Preview it by adding `#demo-emergency` to the console's address.)
+* Going offline shows a summary of the shift. Fares, tips, history, a day-by-day record and a driver profile are kept between sessions.
+
+**Freight**
+* Trucking jobs from a job board, in the style of Euro Truck Simulator: local, regional and long-haul jobs between real towns (the Ottawa to Toronto corridor and every town on the 416 and 401 are built in), themed scenarios such as the 450 km Ottawa to Toronto Express, and a planner for your own route.
+* A job starts a short drive from the pickup (or at it): stop in the pickup area to load, stop at each drop to unload. The clock starts once the truck is loaded.
+* Any truck the game has, stock or mod, spawned with a trailer that fits its hitch or loaded with its own built-in load (pipes, planks, marble, pallets, rocks, tanker liquids).
+* Pay depends on smooth driving, speeding and time. Fines, cargo damage and lateness can each be switched off, and the clock stops while the game is paused.
+* **Multiplayer:** a shared job board, **convoys** with a four-letter code (5% more pay per extra driver, up to 20%), a list of drivers online, meet-up routes and a radio. It needs the [freight hub](#5-run-the-relay).
+* **Truck control panel:** map and directions beside live gauges, with the truck's own controls (retarder, engine brake, parking brake, cruise control, differential locks, transfer case, lift axle, couplers, trailer air, dump bed, mixer and a **PTO** slider). Only the controls the truck has are shown.
+
+**For every mode**
+* **Directions and speech:** turn-by-turn prompts, next-stop announcements and riders' own voices, spoken through the car's sound, by the phone or by the tablet.
+* **Riders you can see:** 100 built-in people plus anyone you add with a name and picture. They wait at the roadside and sit in the car; any seat can also be filled by hand.
+* **Android Auto app:** the same map, route and directions on the car's dash, in step with the tablet.
 
 See [Real Routes Setup](#real-routes-setup).
+
+### Head Tracking
+
+A webcam turns the in-game view as you turn your head, in any vehicle. Start it from the person icon in the Real Routes console, using the PC's camera (also from the tablet) or the device's own. The picture never leaves your own devices.
 
 ### Light on the Game
 
 * Car screens get pictures only when they change, nearby TVs at most 15 times a second (the 2 nearest within 60 m), and everything heavy (downloads, video, Android Auto capture, audio) runs in the helper and the window, outside the game.
 
-## Setup
-
-### 1. Requirements
-
-| | Linux | Windows |
-| :--- | :--- | :--- |
-| **Always** | Python 3, `ffmpeg`, `yt-dlp`, a Chromium-based browser (Edge, Chrome, Chromium, Brave or Vivaldi) | Python 3 from python.org (not the Microsoft Store one), `ffmpeg`, `yt-dlp`, Edge or Chrome |
-| **App sound** | PipeWire or PulseAudio (`pactl`); `playerctl` for the song title | [VB-CABLE](https://vb-audio.com/Cable/) and NirSoft's [`svcl.exe`](https://www.nirsoft.net/utils/sound_volume_command_line.html) |
-| **Android Auto** | An Android phone; `adb` (android-tools), `Xvfb`, `xdotool`, `libc++`, `bsdtar` (for the download), USB access to the phone (e.g. the `android-udev` rules) | An Android phone; the head unit (downloaded by the installer), [Zadig](https://zadig.akeo.ie) once for USB, VB-CABLE + `svcl.exe` for its sound |
-
-BeamNG.drive itself runs natively on Linux or on Windows; the installers find its user folder (also a moved one, from `BeamNG.drive.ini`).
-
-### 2. Install
-
-**Linux**
-
-```sh
-git clone <this repository> BeamDeck && cd BeamDeck
-./install.sh                                   # helper, window, launcher, icon, user service, BeamNG mod, head unit
-systemctl --user enable --now beamdeck         # start the helper now and at login
-```
-
-If BeamNG's user folder isn't found: `BEAMNG_USERFOLDER=/path/to/BeamNG.drive/current ./install.sh`.
-
-**Windows** (PowerShell)
-
-```powershell
-winget install Python.Python.3.12 Gyan.FFmpeg yt-dlp.yt-dlp
-# in the BeamDeck folder:
-powershell -ExecutionPolicy Bypass -File install.ps1                # add -AndroidAuto to download the head unit
-```
-
-For app sound or Android Auto's sound: install VB-CABLE, and copy `svcl.exe` into `%LOCALAPPDATA%\BeamDeck\app`. Keep the normal speakers or headphones as the default output device.
-
-### 3. First Run
-
-1. Open **BeamDeck** from the app menu or Start menu. Its window opens; **leave it open while playing**, since the sound comes from it.
-2. Start BeamNG (restart it if it was already running, so it loads the mod). The dot at the top right of the window turns green with the car's name once the game is connected.
-3. **Settings** tab: add music folders, a Navidrome server, or a different browser or BeamNG folder if needed, then **Save**.
-4. **Car** tab: turn on **Car screens** (the picture on the car's screens) and **Car audio** (the sound coming from the car instead of plainly from the speakers).
-5. **Play** tab: paste a link and press **Play**, or pick music in the **Music** tab.
-
-### 4. TV Prop (optional)
-
-In BeamNG's vehicle selector, pick **TV** and its **BeamDeck** configuration. With **Car screens** on, it shows the same as the car's screen.
-
 ## Android Auto Setup
 
-Android phones only; Apple CarPlay isn't possible (see [Android Auto](#android-auto) above).
+Android phones only; Apple CarPlay isn't possible (see [Android Auto](#android-auto) above). First get the head unit: on Windows tick **Android Auto** in the setup (run it again if you skipped it); on Linux `./install.sh` downloads it.
+
+> [!TIP]
+> The Windows setup keeps `adb` in BeamDeck's folder. Wherever a step below says `adb`, type `& "$env:LOCALAPPDATA\BeamDeck\platform-tools\adb.exe"` in PowerShell instead.
 
 **USB (default, no developer mode):**
 
@@ -175,7 +222,7 @@ Android phones only; Apple CarPlay isn't possible (see [Android Auto](#android-a
 
 **Wi-Fi (optional; the phone and PC on the same network):**
 
-1. Install `adb`: on Linux the `android-tools` package; on Windows `winget install Google.PlatformTools`, then **restart the PC** so BeamDeck finds it.
+1. Have `adb`: it comes with the Windows setup's **Android Auto** option; on Linux install the `android-tools` package. (Windows from source: `winget install Google.PlatformTools`, then **restart the PC**.)
 2. Phone, once: **Settings → About phone →** tap **Build number** 7 times (developer options), then **Developer options → Wireless debugging → Pair device with pairing code**, and on the PC run `adb pair <phone-ip>:<pairing-port>` with the 6-digit code.
 3. Phone, once: **Android Auto settings →** tap **Version** 10 times (Android Auto's developer mode).
 4. BeamDeck: **Settings → Android Auto → Phone connection: Head unit server**, then **Save**.
@@ -252,12 +299,12 @@ Check it from a player's PC: opening `http://<server-address>:47140/players` in 
 
 ### 6. On Each Player's PC
 
-1. Install BeamDeck (the server only hands out the game mod; the sound is played by the BeamDeck window).
+1. [Install BeamDeck](#install) (the server only hands out the game mod; the sound is played by the BeamDeck window).
 2. **Settings → Multiplayer → Music relay address:** `ws://<server-address>:47140` (just `<server-address>:47140` works too), **Save**, then **Test**: it should say "Connected".
 3. **Car** tab: **Share my music**, **Share my screen** and **Voice chat** are on by default. **Settings → Multiplayer** has push to talk, the microphone and the voice sensitivity. Allow the microphone when the window asks, and use headphones for voice chat.
 4. Click once anywhere in the BeamDeck window after opening it, then join the server.
 
-**For Windows players:** `./make-friend-zip.sh [output-folder] [ws://server-address:47140]` builds `BeamDeck-Windows.zip` (into `dist/` by default) with the Windows files, the mod, this README and a `RELAY.txt` with the relay address.
+**Sending BeamDeck to a friend:** Windows players only need the [setup file](#windows) and your relay address. To share your own copy of the source files instead, `./make-friend-zip.sh [output-folder] [ws://server-address:47140]` builds `BeamDeck-Windows.zip` (into `dist/` by default) with the relay address included.
 
 ## Real Routes Setup
 
@@ -265,7 +312,7 @@ Check it from a player's PC: opening `http://<server-address>:47140/players` in 
 
 | Device | What | From |
 | :--- | :--- | :--- |
-| PC | **BeamDeck** (helper, window and game mod) | This repository; see [Setup](#setup) |
+| PC | **BeamDeck** (helper, window and game mod) | This repository; see [Install](#install) |
 | PC, optional | **BeamNG.Earth**, for real streets and real bus routes. Without it, Rides works on any regular map | [TecnaGamer/BeamNG.Earth](https://github.com/TecnaGamer/BeamNG.Earth) (its own app and mod; follow its instructions) |
 | Tablet or any second screen | **The console**: nothing to install, it is a web page served by BeamDeck | See [The Tablet Console](#the-tablet-console) |
 | Phone, optional | **Real Routes for Android Auto**: the map and directions on the car's dash | `RealRoutes-Auto.apk` on this repository's [Releases](../../releases) page, or built from `realroutes-auto/` |
@@ -284,7 +331,7 @@ BeamDeck only listens on the PC, so another device needs the page passed on to i
 * **Tailscale** (PC and tablet in the same tailnet): `tailscale serve --bg --https=8447 http://127.0.0.1:47130/routes/`, then open `https://<pc-name>.<tailnet>.ts.net:8447` on the tablet. Only the console is passed on, not the rest of BeamDeck.
 * **Home network:** a reverse proxy on the PC (Caddy, nginx) from a LAN port to the same address, and the firewall opened for that port.
 
-The helper answers private and Tailscale addresses only. In Chrome on the tablet, **⋮ → Add to Home screen → Install** makes it a full-screen app that keeps the screen awake.
+The helper answers private and Tailscale addresses only, and it refuses requests that other web sites send to it. Only BeamDeck's own window can change BeamDeck's settings. In Chrome on the tablet, **⋮ → Add to Home screen → Install** makes it a full-screen app that keeps the screen awake.
 
 | Part of the console | Does |
 | :--- | :--- |
@@ -299,7 +346,8 @@ The helper answers private and Tailscale addresses only. In Chrome on the tablet
 | **Freight → Plan / History** | Plan a route between any two towns with drops in the towns between them; past deliveries with pay, rating, cargo condition and time |
 | **Freight (driving)** | The map with turn-by-turn directions, the job's drops, time left and cargo condition, live truck gauges and the truck control panel with the PTO slider |
 | **Music bar** (bottom of every view) | What is playing, volume, previous, play / pause, next, and the time. Controls BeamDeck's player, the app picked under App sound, or the phone's music through Android Auto |
-| **Announcements** (speech-bubble button in the music bar) | Turn stop and route announcements and riders' voices on or off, and pick the announcer's voice. They're spoken by the tablet (the browser's own speech), so the tablet's volume sets how loud they are; tap the page once after opening it, as browsers only speak after a touch |
+| **Speech** (speech-bubble button in the music bar) | Turn announcements, directions and riders' voices on or off, pick the announcer's voice, and choose where it speaks: **BeamDeck** (an offline voice on the PC, played through the car's sound), the **phone** (through Android Auto) or the **tablet** (tap the page once first, as browsers only speak after a touch). Automatic picks them in that order |
+| **Head tracking** (person icon in the bottom bar) | Pick a camera, **Start tracking**, sit as you drive and **Recenter** (or **Alt+C**). From a tablet, choose a camera under **This computer (BeamDeck)** |
 
 The console reloads itself when BeamDeck has a newer version of it, so a tablet that keeps it open picks up updates without a manual reload.
 
@@ -342,13 +390,36 @@ Bound in BeamNG under **Options → Controls** (search "BeamDeck"). All are unbo
 
 | Problem | Fix |
 | :--- | :--- |
-| "Game not connected" | Restart BeamNG after installing (it loads the mod at start). Check the mod is in `mods/unpacked/beamdeck` in BeamNG's user folder. |
+| Nothing new appears in BeamNG's UI apps | That is expected: open the **BeamDeck** window from the Start menu or app menu and keep it open while playing. |
+| Windows: "Windows protected your PC", or antivirus holds the setup | The setup is not code-signed. **More info → Run anyway**; it is built from this repository by [GitHub Actions](.github/workflows/windows.yml). |
+| The window doesn't open, or the helper doesn't start (Windows) | `%LOCALAPPDATA%\BeamDeck\helper.log` (and `launcher.log` for source installs) show why. Include them when [reporting a problem](../../issues). |
+| `The argument 'install.ps1' to the -File parameter does not exist` | PowerShell is in the wrong folder (often `System32`). Use [the setup file](#windows), or `cd` into the BeamDeck folder first. |
+| "Game not connected" | Restart BeamNG after installing (it loads the mod at start). If BeamNG's folder was moved, set it under **Settings**. Check the mod is in `mods/unpacked/beamdeck` in BeamNG's user folder. |
 | No sound | The window must stay open; click once inside it. Check **Car audio** and the volume slider. |
-| YouTube links stop working | Update yt-dlp: `yt-dlp -U` (or the package manager's update). |
-| Android Auto: "Attaching to USB device…" on Windows | The Zadig step above (WinUSB on the `18D1 2D01` composite device). |
-| Android Auto picture only fills part of the car screen, or the game map doesn't cover Maps (Windows) | Fixed for Windows display scaling (125 %, 150 %): update BeamDeck. |
-| Android Auto: phone doesn't connect | "Add new cars to Android Auto" on the phone; try another cable or port. |
-| Multiplayer: others can't hear or see each other | Same relay address for everyone, and **Test** says "Connected". |
+| YouTube links stop working | The Windows setup updates yt-dlp every few days: restart BeamDeck. Otherwise run `yt-dlp -U` or your package manager's update. |
+
+### Android Auto
+
+| Problem | Fix |
+| :--- | :--- |
+| "Attaching to USB device…" on Windows | The Zadig step above (WinUSB on the `18D1 2D01` composite device). |
+| The picture only fills part of the car screen, or the game map doesn't cover Maps (Windows) | Fixed for Windows display scaling (125 %, 150 %): update BeamDeck. |
+| The phone doesn't connect | "Add new cars to Android Auto" on the phone; try another cable or port. |
+
+### Multiplayer
+
+| Problem | Fix |
+| :--- | :--- |
+| Others can't hear or see each other | Same relay address for everyone, and **Test** says "Connected". |
+
+<details>
+<summary><b>Real Routes and Freight</b></summary>
+
+<br>
+
+| Problem | Fix |
+| :--- | :--- |
+| "this request didn't come from BeamDeck" on the tablet | The console is reached by a domain name of your own: add it to `"console_hosts": ["name.example"]` in `config.json` and restart BeamDeck. |
 | Real Routes: the tablet shows "game not connected" | BeamNG must be running with the BeamDeck mod; after an update, press **Ctrl+L** in the game. |
 | Freight: the Garage is empty | The truck list comes from the game: start BeamNG with the BeamDeck mod once (it is remembered afterwards), or press **Refresh from the game**. |
 | Freight: no load shows on a rigid truck | The load is the truck's own built-in load part, switched on when loading finishes (the truck reloads in place for about a second). A truck or mod config with no load slot for that cargo gets none and the cockpit says so. The part names tried are in `LOAD_PATTERNS` in `mod/lua/ge/extensions/realroutes.lua`. **Skip the drive** on the cockpit moves the truck to the pickup if the starting point is somewhere awkward. |
@@ -356,9 +427,12 @@ Bound in BeamNG under **Options → Controls** (search "BeamDeck"). All are unbo
 | Freight: pay or ratings feel wrong | The limits are at the top of `realroutes/freight.py` (`LIMIT`, `SPEEDING_KMH`, `TICKET`, `SLACK`); the cargo catalogue, towns and truck classes are in `realroutes/freight_data.py`. |
 | Real Routes: a seated rider doesn't appear | Seats use BeamNG's seat occupants, so the car needs occupant seats (the official cars have them). The car reloads when a seat changes; if it didn't, pick the seat again. |
 | Real Routes: riders rate too harshly or too kindly | The limits are at the top of `realroutes/rides.py` (`JOLT`, `CRASH`, `SPEEDING_KMH`). |
-| The helper doesn't start (Windows) | `%LOCALAPPDATA%\BeamDeck\helper.log` and `launcher.log` show why. |
 
-## How It Fits Together
+</details>
+
+## For Developers
+
+### How It Fits Together
 
 | Part | Role |
 | :--- | :--- |
@@ -369,10 +443,22 @@ Bound in BeamNG under **Options → Controls** (search "BeamDeck"). All are unbo
 | `relay/` | The multiplayer relay (`beamdeck-relay.py`) and its compose file |
 | `realroutes/` | Real Routes: the helper (`realroutes_helper.py`, `rides.py`), the tablet console (`console.html`), the feed baker, and the tools for riders' pictures and models |
 | `realroutes-auto/` | The Real Routes app for Android Auto |
-| `install.sh`, `install.ps1` | Installers for Linux and Windows |
+| `install.sh`, `install.ps1` | Installers from the source files, for Linux and Windows |
+| `windows/` | The Windows app and `BeamDeck-Setup.exe` (PyInstaller and Inno Setup) |
+| `tests/` | Checks of which web requests the helper accepts |
 | `make-beammp-zip.sh`, `make-friend-zip.sh` | Build the server's mod package and the Windows package for other players |
 
-The full design, the reasoning behind it and the problems solved along the way are in [**docs/beamdeck.md**](docs/beamdeck.md). Google's Desktop Head Unit and NirSoft's `svcl.exe` are not included; the installers download the head unit from Google, and `svcl.exe` comes from NirSoft's site.
+The full design, the reasoning behind it and the problems solved along the way are in [**docs/beamdeck.md**](docs/beamdeck.md). Google's Desktop Head Unit and NirSoft's `svcl.exe` are not included; it is downloaded from Google when asked for, and `svcl.exe` comes from NirSoft's site.
+
+### Building the Windows Setup
+
+GitHub Actions builds `BeamDeck-Setup.exe` on every push that changes the app (download it from the run's **Artifacts**), tests it, and publishes a release for a version tag that matches `VERSION`:
+
+```sh
+git tag v1.0.0 && git push origin v1.0.0
+```
+
+On a Windows PC: `py -m pip install pyinstaller piper-tts mediapipe opencv-python-headless`, install Inno Setup 6, then `py windows/build.py`. `python3 tests/test_requests.py` checks which requests the helper accepts.
 
 ## About This Project
 

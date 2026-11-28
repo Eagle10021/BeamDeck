@@ -2981,6 +2981,10 @@
     $("tPause").onclick = () => { opts.pauseWithGame = !opts.pauseWithGame; saveOpts(); renderToggles() }
     $("tPreview").onclick = () => { opts.preview = !opts.preview; saveOpts(); renderToggles(); if (!opts.preview) preview.pause(); else followPreview() }
     renderToggles()
+    getJSON("/config").then(c => {
+      if (!c.detected_userfolder)
+        setStatus("BeamNG's user folder wasn't found. Start BeamNG once, or set the folder under Settings, so the game mod can be installed.")
+    })
 
     // ---------------- settings ----------------
     function loadSettings() {

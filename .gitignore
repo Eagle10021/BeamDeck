@@ -7,3 +7,8 @@ __pycache__/
 
 # local-only install notes template (the README has the same steps)
 FRIEND-INSTALL.txt
+
+# Windows app build
+windows/build/
+windows/dist/
+windows/downloads/

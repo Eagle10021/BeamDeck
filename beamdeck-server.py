@@ -8,7 +8,7 @@
 - Car screens can't load anything from the network (BeamNG's UI filter), so a small video-only copy
   is written into the mod folder and the game loads it from its own file system.
 """
-import base64, hashlib, json, os, re, socket, struct, subprocess, threading, time
+import base64, hashlib, importlib.util, ipaddress, json, os, re, shutil, socket, struct, subprocess, sys, threading, time
 import urllib.error, urllib.parse, urllib.request
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
@@ -18,6 +18,9 @@ MY_UDP = int(os.environ.get("BEAMDECK_UDP", "47132"))
 HERE = os.path.dirname(os.path.realpath(__file__))
 PAGE = os.path.join(HERE, "beamdeck-ui.html")
 WINDOWS = os.name == "nt"
+# True in the packaged Windows app (windows/build.py): there is no separate Python, so scripts are run by the app's
+# helper program, and the game mod, the speech voice and yt-dlp updates are looked after here
+FROZEN = bool(getattr(sys, "frozen", False))
 if WINDOWS:
     # under pythonw every console tool (ffmpeg, ffprobe, yt-dlp, svcl) would open a console window of its own;
     # and text output would be decoded as the ANSI code page (cp1252), garbling every non-ASCII title
@@ -101,6 +104,7 @@ CONFIG_DEFAULT = {
     # Windows only: app sound and Android Auto's sound go through a virtual cable (VB-CABLE); NirSoft's
     # SoundVolumeCommandLine (svcl.exe) points the chosen app at it
     "windows": {"svcl": "svcl.exe", "cable_out": "CABLE Input", "cable_in": "CABLE Output (VB-Audio Virtual Cable)"},
+    "console_hosts": [],                # extra domain names the Real Routes console is reached by (own reverse proxy)
 }
 
 
@@ -146,15 +150,100 @@ def save_config():
 
 config = load_config()
 USERFOLDER = config["beamng_userfolder"] or find_beamng_userfolder()
-MOD = os.path.join(USERFOLDER, "mods", "unpacked", "beamdeck")
+MOD = os.path.join(USERFOLDER or CACHE, "mods", "unpacked", "beamdeck")
 # Car-screen video copies go in BeamNG's user folder itself (= /beamdeck_media/ inside the game), not in the mod
 # folder: BeamMP switches local mods off in multiplayer (only the server's copy of the mod runs), which would hide
 # them. The user folder is always mounted.
-MEDIA = os.path.join(USERFOLDER, "beamdeck_media")
+MEDIA = os.path.join(USERFOLDER or CACHE, "beamdeck_media")      # (the cache until BeamNG's folder is found)
 META = os.path.join(CACHE, ".meta")                 # titles / links (hidden)
 WORK = os.path.join(CACHE, ".work")                 # partial downloads (hidden)
-for d in (CACHE, META, WORK, DATA_DIR) + ((MEDIA,) if USERFOLDER else ()):
+for d in (CACHE, META, WORK, DATA_DIR, MEDIA):
     os.makedirs(d, exist_ok=True)
+
+
+def app_version():
+    try:
+        return open(os.path.join(HERE, "VERSION")).read().strip()
+    except OSError:
+        return ""
+
+
+# ---------------------------------------------------------------- packaged app (Windows setup)
+def script_command(script, *args, python=None):
+    """The command that runs one of BeamDeck's scripts: with Python, or through the packaged app's helper."""
+    if FROZEN:
+        return [os.path.join(os.path.dirname(sys.executable), "BeamDeckHelper.exe"), "--run", script, *args]
+    return [python or sys.executable, script, *args]
+
+
+def install_mod():
+    """Copies the game mod that came with the app into BeamNG's user folder. True if the folder is known."""
+    src = os.path.join(HERE, "mod")
+    if not (USERFOLDER and os.path.isdir(src)):
+        return False
+    shutil.copytree(src, MOD, dirs_exist_ok=True)
+    return True
+
+
+VOICE_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/libritts_r/medium/"
+VOICE_FILES = {"en_US-libritts_r-medium.onnx": "10bb85e071d616fcf4071f369f1799d0491492ab3c5d552ec19fb548fac13195",
+               "en_US-libritts_r-medium.onnx.json": "b471dc60d2d8335e819c393d196d6fbf792817f40051257b269878505bc9afb3"}
+
+
+def fetch_voice():
+    """Downloads Real Routes' speech voice once (about 75 MB), checked against its published checksum."""
+    vdir = os.path.join(DATA_DIR, "voices")
+    os.makedirs(vdir, exist_ok=True)
+    for name, digest in sorted(VOICE_FILES.items(), reverse=True):    # the description first, the model last
+        out = os.path.join(vdir, name)
+        if os.path.exists(out):
+            continue
+        try:
+            h = hashlib.sha256()
+            with urllib.request.urlopen(VOICE_URL + name, timeout=60) as r, open(out + ".part", "wb") as f:
+                while chunk := r.read(1 << 20):
+                    h.update(chunk)
+                    f.write(chunk)
+            if h.hexdigest() != digest:
+                raise OSError("checksum mismatch")
+            os.replace(out + ".part", out)
+        except OSError as e:
+            print("The speech voice couldn't be downloaded:", e, flush=True)
+            return
+
+
+def update_ytdlp():
+    """YouTube changes often, and an old yt-dlp stops working: the bundled copy updates itself every few days."""
+    stamp = os.path.join(DATA_DIR, "yt-dlp-checked")
+    try:
+        if time.time() - os.path.getmtime(stamp) < 3 * 86400:
+            return
+    except OSError:
+        pass
+    try:
+        r = subprocess.run(["yt-dlp", "-U"], capture_output=True, text=True, timeout=300)
+        print("yt-dlp:", (r.stdout + r.stderr).strip()[-300:], flush=True)
+        if r.returncode == 0:
+            open(stamp, "w").close()
+    except (OSError, subprocess.SubprocessError) as e:
+        print("yt-dlp couldn't be updated:", e, flush=True)
+
+
+def packaged_setup():
+    """The packaged app's background jobs. BeamNG's folder only exists once the game has been started, so it is
+    looked for again until it is there."""
+    global USERFOLDER, MOD, MEDIA
+    update_ytdlp()
+    if importlib.util.find_spec("piper"):
+        fetch_voice()
+    while not USERFOLDER:
+        time.sleep(30)
+        found = find_beamng_userfolder()
+        if found:
+            USERFOLDER = found
+            MOD, MEDIA = os.path.join(found, "mods", "unpacked", "beamdeck"), os.path.join(found, "beamdeck_media")
+            os.makedirs(MEDIA, exist_ok=True)
+            install_mod()
 PLAYABLE_V = ("vp8", "vp9", "av1")
 PLAYABLE_A = ("opus", "vorbis")
 CHUNK = 8 << 20
@@ -291,13 +380,13 @@ DHU_TITLE = "Android Auto - Desktop Head Unit"
 def find_adb():
     """adb, also where winget / the Android SDK put it (the helper may have started before adb was installed,
     so its PATH wouldn't have it yet)."""
-    import shutil
     found = shutil.which("adb")
     if found:
         return found
     if WINDOWS:
         la = os.environ.get("LOCALAPPDATA", "")
-        cands = [os.path.join(la, "Microsoft", "WinGet", "Links", "adb.exe"),
+        cands = [os.path.join(DATA_DIR, "platform-tools", "adb.exe"),
+                 os.path.join(la, "Microsoft", "WinGet", "Links", "adb.exe"),
                  os.path.join(la, "Android", "Sdk", "platform-tools", "adb.exe")]
         pk = os.path.join(la, "Microsoft", "WinGet", "Packages")
         if os.path.isdir(pk):
@@ -317,8 +406,11 @@ def open_folder(path):
 def svcl(*args):
     """NirSoft SoundVolumeCommandLine (Windows): lists audio sessions and points apps at an output device."""
     exe = config["windows"]["svcl"]
-    if not os.path.isabs(exe) and os.path.exists(os.path.join(HERE, exe)):
-        exe = os.path.join(HERE, exe)            # next to BeamDeck's own files
+    if not os.path.isabs(exe):                   # next to BeamDeck's own files, or in its data folder
+        for folder in (HERE, os.path.join(DATA_DIR, "app"), DATA_DIR):
+            if os.path.exists(os.path.join(folder, exe)):
+                exe = os.path.join(folder, exe)
+                break
     try:
         return subprocess.run([exe, *args], capture_output=True, text=True, timeout=10)
     except OSError:                              # not installed: no app sound, and Android Auto runs without sound
@@ -436,14 +528,14 @@ def download_worker(i, src):
             to_webm(i, local, os.path.join(CACHE, f"{safe_name(os.path.splitext(title)[0])} [{i}].webm"))
         else:
             set_job(i, state="downloading")
-            r = subprocess.run(["yt-dlp", "--no-playlist", "--print", "title", "--skip-download", src],
+            r = subprocess.run(["yt-dlp", "--no-playlist", "--print", "title", "--skip-download", "--", src],
                                capture_output=True, text=True, timeout=60)
             title = (r.stdout.strip().splitlines() or [src])[0]
             set_job(i, title=title)
             fmt = ("bv*[vcodec^=vp][height<=1080]+ba[acodec=opus]/bv*[vcodec^=vp][height<=1080]+ba/"
                    "bv*[vcodec^=av01][height<=1080]+ba[acodec=opus]/bv*[height<=1080]+ba/b")
             p = subprocess.Popen(["yt-dlp", "--no-playlist", "--newline", "-f", fmt, "--merge-output-format",
-                                  "webm/mkv", "-o", os.path.join(WORK, i + ".dl.%(ext)s"), src],
+                                  "webm/mkv", "-o", os.path.join(WORK, i + ".dl.%(ext)s"), "--", src],
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             tail = []
             for line in p.stdout:
@@ -484,7 +576,7 @@ def resolve_stream(src):
     st = streams.get(sid)
     if st and time.time() - st["at"] < 3600:
         return sid, st
-    r = subprocess.run(["yt-dlp", "-j", "--no-playlist", "-f", STREAM_FMT, src],
+    r = subprocess.run(["yt-dlp", "-j", "--no-playlist", "-f", STREAM_FMT, "--", src],
                        capture_output=True, text=True, timeout=90)
     if r.returncode != 0:
         return None, None
@@ -536,7 +628,7 @@ def screen_worker(key, src, is_stream):
                 if f.startswith(key + ".screen.dl"):
                     os.remove(os.path.join(WORK, f))
             r = subprocess.run(["yt-dlp", "--no-playlist", "-f", SCREEN_FMT, "-o",
-                                os.path.join(WORK, key + ".screen.dl.%(ext)s"), src],
+                                os.path.join(WORK, key + ".screen.dl.%(ext)s"), "--", src],
                                capture_output=True, text=True, timeout=900)
             got = [f for f in os.listdir(WORK) if f.startswith(key + ".screen.dl.") and not f.endswith(".part")]
             if r.returncode != 0 or not got:
@@ -806,8 +898,9 @@ def aa_run():
             usb = config.get("aa_transport", "usb") != "adb"
             exe = "desktop-head-unit.exe" if WINDOWS else "desktop-head-unit"
             if not os.path.exists(os.path.join(DHU_DIR, exe)):
-                aa_set("error", "Android Auto's head unit isn't installed. Run the installer again with -AndroidAuto "
-                                "(Windows) / install.sh (Linux).")
+                aa_set("error", "Android Auto's head unit isn't installed. " + (
+                    "Run BeamDeck-Setup.exe again and tick Android Auto." if FROZEN else
+                    "Run the installer again with -AndroidAuto (Windows) / install.sh (Linux)."))
                 time.sleep(5)
                 continue
             if not usb:                       # developer route: Android Auto's head unit server, through adb
@@ -1967,7 +2060,6 @@ def livegps_stop():
 
 
 def livegps_loop():
-    import sys
     while True:
         try:
             want = config["livegps"]["enabled"]
@@ -1986,7 +2078,7 @@ def livegps_loop():
                         livegps["error"] = "Live GPS script not found: download bne_live_coords*.py (see Settings)"
                     else:
                         log = open(os.path.join(DATA_DIR, "livegps.log"), "w")
-                        livegps["proc"] = subprocess.Popen([sys.executable, script, "--feed"], cwd=os.path.dirname(script),
+                        livegps["proc"] = subprocess.Popen(script_command(script, "--feed"), cwd=os.path.dirname(script),
                                                            stdout=subprocess.DEVNULL, stderr=log, stdin=subprocess.DEVNULL,
                                                            **({"creationflags": 0x08000000} if WINDOWS else {}))
                         livegps["started"] = time.time()
@@ -2077,7 +2169,6 @@ def routes_start():
     except OSError as e:
         print("Real Routes: couldn't copy the passenger pictures:", e, flush=True)
     try:
-        import sys
         sys.path.insert(0, os.path.join(HERE, "realroutes"))
         import realroutes_helper
         ROUTES = realroutes_helper.Helper(os.path.join(DATA_DIR, "realroutes"), gtfs=config.get("routes_gtfs") or None,
@@ -2115,7 +2206,8 @@ SAY_DIR = os.path.join(CACHE, "say")
 
 def tts_available():
     py, model = piper_paths()
-    return not TTS["failed"] and os.path.exists(py) and bool(model) and os.path.exists(model)
+    engine = importlib.util.find_spec("piper") is not None if FROZEN else os.path.exists(py)
+    return not TTS["failed"] and engine and bool(model) and os.path.exists(model)
 
 
 def tts_proc():
@@ -2127,7 +2219,7 @@ def tts_proc():
         py, model = piper_paths()
         os.makedirs(SAY_DIR, exist_ok=True)
         try:
-            p = subprocess.Popen([py, os.path.join(HERE, "realroutes", "tts_worker.py"), model],
+            p = subprocess.Popen(script_command(os.path.join(HERE, "realroutes", "tts_worker.py"), model, python=py),
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
                                  encoding="utf-8", bufsize=1,
                                  **({"creationflags": 0x08000000} if WINDOWS else {}))
@@ -2201,12 +2293,13 @@ def open_head_host():
     # the native tracker (realroutes/headtrack.py, no window, so nothing pauses it behind the game) when its environment
     # is installed (install.sh / install.ps1: <data>/headtrack with mediapipe and opencv); else the browser page
     py = os.path.join(DATA_DIR, "headtrack", "Scripts", "python.exe") if WINDOWS else os.path.join(DATA_DIR, "headtrack", "bin", "python")
-    if os.path.exists(py):
-        HEAD_HOST["proc"] = subprocess.Popen([py, os.path.join(HERE, "realroutes", "headtrack.py"), "--helper", f"http://127.0.0.1:{PORT}/routes"],
+    native = all(importlib.util.find_spec(m) for m in ("mediapipe", "cv2")) if FROZEN else os.path.exists(py)
+    if native:
+        HEAD_HOST["proc"] = subprocess.Popen(script_command(os.path.join(HERE, "realroutes", "headtrack.py"), "--helper",
+                                                            f"http://127.0.0.1:{PORT}/routes", python=py),
                                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                              **({"creationflags": 0x08000000} if WINDOWS else {"start_new_session": True}))
         return True
-    import importlib.util
     spec = importlib.util.spec_from_file_location("bd_launch", os.path.join(HERE, "beamdeck-launch.py"))
     launch = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(launch)
@@ -2231,7 +2324,6 @@ def close_head_host():
 
 def open_routes_window():
     """Real Routes' console in its own app window, in the same browser profile as BeamDeck's window."""
-    import importlib.util
     spec = importlib.util.spec_from_file_location("bd_launch", os.path.join(HERE, "beamdeck-launch.py"))
     launch = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(launch)
@@ -2248,6 +2340,59 @@ def open_routes_window():
 
 
 # ---------------------------------------------------------------- HTTP
+# A web browser lets any site send requests to this computer, so the helper checks where each one comes from. Only
+# its own window may control BeamDeck. The Real Routes console (/routes/) may also be opened from other devices
+# through a proxy on the home network or a tailnet.
+LOCAL_NAMES = ("127.0.0.1", "localhost", "::1")
+
+
+def home_network_name(name):
+    """A host name or address that belongs to this computer, the home network or a tailnet."""
+    try:
+        ip = ipaddress.ip_address(name)
+        return ip.is_loopback or ip.is_private or ip in ipaddress.ip_network("100.64.0.0/10")
+    except ValueError:
+        return bool(name) and ("." not in name or name.endswith((".local", ".lan", ".home.arpa", ".internal", ".ts.net")))
+
+
+def split_netloc(netloc):
+    u = urllib.parse.urlsplit("//" + netloc)
+    return (u.hostname or "").lower()
+
+
+def request_allowed(headers, path):
+    host = headers.get("Host", "")
+    name = split_netloc(host)
+    console = path == "/routes" or path.startswith("/routes/")
+    extra = [str(h).lower() for h in config.get("console_hosts") or []]      # own domain names for a proxy
+    # a web site's own name pointed at 127.0.0.1 (DNS rebinding) arrives with that name as the host
+    if not (name in LOCAL_NAMES or (console and (home_network_name(name) or name in extra))):
+        return False
+    origin = headers.get("Origin")
+    if origin is not None:
+        u = urllib.parse.urlsplit(origin)
+        from_name = (u.hostname or "").lower()
+        if console:
+            same = u.netloc and u.netloc in (host, headers.get("X-Forwarded-Host", ""))
+            try:
+                address = bool(ipaddress.ip_address(from_name)) and home_network_name(from_name)
+            except ValueError:
+                address = from_name == "localhost"
+            if not (same or address or from_name in extra):
+                return False
+        else:
+            try:
+                port = u.port
+            except ValueError:
+                return False
+            if not (u.scheme == "http" and from_name in LOCAL_NAMES and port == PORT):
+                return False
+    # pictures, scripts and links from other sites send no Origin; current browsers say where they come from
+    if headers.get("Sec-Fetch-Site") in ("cross-site", "same-site"):
+        return headers.get("Sec-Fetch-Mode") == "navigate" and path in ("/", "/routes", "/routes/")
+    return True
+
+
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -2289,8 +2434,14 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def refuse(self):
+        self.close_connection = True
+        return self.json({"error": "this request didn't come from BeamDeck"}, 403)
+
     def do_GET(self):
         u = urllib.parse.urlparse(self.path)
+        if not request_allowed(self.headers, u.path):
+            return self.refuse()
         q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
         if u.path == "/routes" or u.path.startswith("/routes/"):
             return self.routes("GET", u, q, {})
@@ -2469,6 +2620,8 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         u = urllib.parse.urlparse(self.path)
+        if not request_allowed(self.headers, u.path):
+            return self.refuse()
         n = int(self.headers.get("Content-Length", 0) or 0)
         try:
             body = json.loads(self.rfile.read(n) or b"{}")
@@ -2574,6 +2727,12 @@ class H(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    if FROZEN:
+        try:
+            install_mod()                       # also brings an older mod up to this app's version
+        except OSError as e:
+            print("The game mod couldn't be copied into BeamNG's folder:", e, flush=True)
+        threading.Thread(target=packaged_setup, daemon=True).start()
     migrate_old_files()
     load_session()
     threading.Thread(target=udp_rx, daemon=True).start()

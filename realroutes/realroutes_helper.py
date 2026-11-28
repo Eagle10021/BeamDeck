@@ -14,7 +14,7 @@ from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-GAME_PORT, MY_PORT, HTTP_PORT = 47150, 47151, 47152
+GAME_PORT, MY_PORT, HTTP_PORT = 47150, int(os.environ.get("BEAMDECK_ROUTES_UDP", 47151)), 47152
 
 # Stop and dwell rules
 AT_STOP_M = 30          # along the route, either side of the stop

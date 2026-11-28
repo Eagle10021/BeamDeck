@@ -6,6 +6,7 @@ import json, os, shutil, subprocess, sys, time, urllib.request
 HERE = os.path.dirname(os.path.realpath(__file__))
 PORT = int(os.environ.get("BEAMDECK_PORT", "47130"))
 WINDOWS = os.name == "nt"
+FROZEN = bool(getattr(sys, "frozen", False))      # the packaged Windows app
 if WINDOWS:
     CONFIG = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "BeamDeck", "config.json")
     DATA = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "BeamDeck")
@@ -26,16 +27,21 @@ def helper_up():
 def start_helper():
     server = os.path.join(HERE, "beamdeck-server.py")
     if WINDOWS:
-        pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
         log = open(os.path.join(DATA, "helper.log"), "w")       # pythonw has no console: keep its errors
-        subprocess.Popen([pyw if os.path.exists(pyw) else sys.executable, server],
-                         creationflags=0x00000008 | 0x00000200,   # detached, new process group: survives this window
-                         stdout=log, stderr=subprocess.STDOUT)
+        if FROZEN:
+            command = [os.path.join(os.path.dirname(sys.executable), "BeamDeckHelper.exe"), "--server"]
+            flags = 0x08000000 | 0x00000200                      # no console window, new process group
+        else:
+            pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+            command = [pyw if os.path.exists(pyw) else sys.executable, server]
+            flags = 0x00000008 | 0x00000200                      # detached, new process group: survives this window
+        subprocess.Popen(command, creationflags=flags, stdout=log, stderr=subprocess.STDOUT,
+                         stdin=subprocess.DEVNULL)
     else:
         if subprocess.run(["systemctl", "--user", "start", "beamdeck"], capture_output=True).returncode != 0:
             subprocess.Popen([sys.executable, server], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              start_new_session=True)
-    for _ in range(50):
+    for _ in range(150 if FROZEN else 50):      # a first start of the packaged app is slow (virus scanners)
         if helper_up():
             return True
         time.sleep(0.2)
@@ -98,7 +104,8 @@ def main():
         return
     if not helper_up() and not start_helper():
         log = os.path.join(DATA, "helper.log") if WINDOWS else "journalctl --user -u beamdeck"
-        fail(f"The helper didn't start (is ffmpeg installed? see the docs). Its output: {log}")
+        hint = "" if FROZEN else " (is ffmpeg installed? see the docs)"
+        fail(f"The helper didn't start{hint}. Its output: {log}")
     browser = find_browser()
     if not browser:
         fail(f'No Chromium-based browser found (set "browser" in {CONFIG})')
