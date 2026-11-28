@@ -1,7 +1,7 @@
 """Builds the Windows app and its installer. Run on Windows with Python 3.12:
 
-    py -m pip install pyinstaller piper-tts mediapipe opencv-python-headless
-    py windows/build.py
+    py -3.12 -m pip install pyinstaller piper-tts mediapipe
+    py -3.12 windows/build.py
 
 Result: windows/dist/BeamDeck/ (the app) and, when Inno Setup is installed, windows/dist/BeamDeck-Setup.exe.
 The tools BeamDeck needs (ffmpeg, yt-dlp, deno) are downloaded from their own release pages, checked against the

@@ -458,7 +458,7 @@ GitHub Actions builds `BeamDeck-Setup.exe` on every push that changes the app (d
 git tag v1.0.0 && git push origin v1.0.0
 ```
 
-On a Windows PC: `py -m pip install pyinstaller piper-tts mediapipe opencv-python-headless`, install Inno Setup 6, then `py windows/build.py`. `python3 tests/test_requests.py` checks which requests the helper accepts.
+On a Windows PC: `py -3.12 -m pip install pyinstaller piper-tts mediapipe`, install Inno Setup 6, then `py -3.12 windows/build.py`. `python3 tests/test_requests.py` checks which requests the helper accepts.
 
 ## About This Project
 

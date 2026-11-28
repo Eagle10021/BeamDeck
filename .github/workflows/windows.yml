@@ -16,18 +16,25 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
       - name: Install build requirements
-        run: py -m pip install pyinstaller piper-tts mediapipe opencv-python-headless
+        # "python" is the version set up above ("py" would start the newest one on the runner); mediapipe brings OpenCV
+        run: python -m pip install pyinstaller piper-tts mediapipe
 
       - name: Install Inno Setup
+        # a fixed 6.x release from its author: build.py and beamdeck.iss are made for version 6
         run: |
-          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            Invoke-WebRequest https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe -OutFile innosetup.exe
+            if ((Get-FileHash innosetup.exe -Algorithm SHA256).Hash.ToLower() -ne "a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c") { throw "Inno Setup's checksum does not match" }
+            $p = Start-Process .\innosetup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/ALLUSERS" -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "Inno Setup failed to install" }
+          }
 
       - name: Check the version tag
         if: startsWith(github.ref, 'refs/tags/')
@@ -36,7 +43,7 @@ jobs:
           if ("v$version" -ne "$env:GITHUB_REF_NAME") { throw "The tag $env:GITHUB_REF_NAME does not match VERSION ($version)" }
 
       - name: Build
-        run: py windows/build.py
+        run: python windows/build.py
 
       - name: Test the app
         run: |
@@ -65,7 +72,7 @@ jobs:
             Get-Content helper.log, helper-errors.log -ErrorAction SilentlyContinue
           }
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: BeamDeck-Setup
           path: windows/dist/BeamDeck-Setup.exe
