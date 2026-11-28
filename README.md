@@ -15,9 +15,11 @@
 </p>
 
 <p align="center">
-  <a href="../../releases"><img src="https://img.shields.io/badge/Download-BeamDeck--Setup.exe-2ea043?style=for-the-badge&logo=windows&logoColor=white" alt="Download BeamDeck-Setup.exe for Windows"></a>
-  <a href="#linux"><img src="https://img.shields.io/badge/Install_on-Linux-444444?style=for-the-badge&logo=linux&logoColor=white" alt="Install on Linux"></a>
+  <a href="../../releases/latest/download/BeamDeck-Setup.exe"><img src="https://img.shields.io/badge/Windows-BeamDeck--Setup.exe-2ea043?style=for-the-badge&logo=windows&logoColor=white" alt="Download BeamDeck-Setup.exe for Windows"></a>
+  <a href="../../releases/latest/download/BeamDeck-x86_64.AppImage"><img src="https://img.shields.io/badge/Linux-BeamDeck.AppImage-2ea043?style=for-the-badge&logo=linux&logoColor=white" alt="Download the BeamDeck AppImage for Linux"></a>
+  <a href="../../releases/latest/download/RealRoutes-Auto.apk"><img src="https://img.shields.io/badge/Android-RealRoutes--Auto.apk-2ea043?style=for-the-badge&logo=android&logoColor=white" alt="Download the Real Routes app for Android Auto"></a>
 </p>
+<p align="center"><sub>BeamDeck for the computer with the game (Windows or Linux). The Android app is optional: it puts the Real Routes map on Android Auto.</sub></p>
 
 <p align="center">
   <a href="#install"><b>Install</b></a> ·
@@ -82,11 +84,37 @@ Use Python from python.org (the `winget` line above), not the Microsoft Store on
 
 ### Linux
 
-| For | Needs |
+1. Start BeamNG.drive once, if you never have, so that its user folder exists. Then close it.
+2. Download **`BeamDeck-x86_64.AppImage`** from the [latest release](../../releases/latest), put it where it should stay (for example `~/Applications`), and make it runnable and add it to the application menu:
+
+   ```sh
+   chmod +x BeamDeck-x86_64.AppImage
+   ./BeamDeck-x86_64.AppImage --add-to-menu
+   ```
+
+3. Open **BeamDeck** from the menu (or run the file) and follow [First Run](#first-run).
+
+The AppImage includes Python, ffmpeg, yt-dlp (which keeps itself up to date), Deno, offline speech and head tracking, and it puts the game mod into BeamNG's folder. It needs a Chromium-based browser (Edge, Chrome, Chromium, Brave or Vivaldi, installed as a normal package rather than Flatpak or Snap). **To update**, press **Update** in the window, then close and reopen BeamDeck.
+
+| Option | Does |
 | :--- | :--- |
-| **Always** | Python 3, `ffmpeg`, `yt-dlp`, a Chromium-based browser (Edge, Chrome, Chromium, Brave or Vivaldi) |
+| `--run-at-login` / `--no-run-at-login` | Keeps the helper running from login, so the tablet console and Live GPS work while the window is closed. Without it BeamDeck stops shortly after its window is closed |
+| `--get-android-auto` | Downloads Google's head unit (and `adb`) for Android Auto |
+| `--add-to-menu` / `--remove-from-menu` | The application menu entry; run `--add-to-menu` again after moving the file |
+
+For some features the system's own tools are needed:
+
+| For | Install |
+| :--- | :--- |
 | **App sound** | PipeWire or PulseAudio (`pactl`); `playerctl` for the song title |
-| **Android Auto** | An Android phone; `adb` (android-tools), `Xvfb`, `xdotool`, `libc++`, `bsdtar` (for the download), USB access to the phone (e.g. the `android-udev` rules) |
+| **Android Auto** | `Xvfb`, `xdotool`, `libc++`, and USB access to the phone (e.g. the `android-udev` rules) |
+
+<details>
+<summary><b>Linux from the source files</b> (for development, or other processors)</summary>
+
+<br>
+
+Needs Python 3, `ffmpeg`, `yt-dlp` and `bsdtar` besides the tools above.
 
 ```sh
 git clone <this repository> BeamDeck && cd BeamDeck
@@ -96,7 +124,9 @@ systemctl --user enable --now beamdeck         # start the helper now and at log
 
 If BeamNG's user folder isn't found: `BEAMNG_USERFOLDER=/path/to/BeamNG.drive/current ./install.sh`.
 
-The installers find BeamNG's user folder, also a moved one (from `BeamNG.drive.ini`).
+</details>
+
+Both the AppImage and the installers find BeamNG's user folder, also a moved one (from `BeamNG.drive.ini`).
 
 ### First Run
 
@@ -207,7 +237,7 @@ A webcam turns the in-game view as you turn your head, in any vehicle. Start it 
 
 ## Android Auto Setup
 
-Android phones only; Apple CarPlay isn't possible (see [Android Auto](#android-auto) above). First get the head unit: on Windows tick **Android Auto** in the setup (run it again if you skipped it); on Linux `./install.sh` downloads it.
+Android phones only; Apple CarPlay isn't possible (see [Android Auto](#android-auto) above). First get the head unit: on Windows tick **Android Auto** in the setup (run it again if you skipped it); on Linux run the AppImage once with `--get-android-auto` (from source, `./install.sh` downloads it).
 
 > [!TIP]
 > The Windows setup keeps `adb` in BeamDeck's folder. Wherever a step below says `adb`, type `& "$env:LOCALAPPDATA\BeamDeck\platform-tools\adb.exe"` in PowerShell instead.
@@ -355,7 +385,7 @@ The console reloads itself when BeamDeck has a newer version of it, so a tablet 
 
 `realroutes-auto/` is an Android app (Android 12 or newer) that puts the Real Routes map on Android Auto: the car's position, the route, pickup and drop-off pins and turn-by-turn steps, light with the headlights off and dark with them on.
 
-1. Install it: download `RealRoutes-Auto.apk` from the [Releases](../../releases) page onto the phone and open it (allow the browser or file manager to install apps when asked). To build it instead: `cd realroutes-auto && ./gradlew installDebug` with the phone connected by USB (needs the Android SDK).
+1. Install it: download [`RealRoutes-Auto.apk`](../../releases/latest/download/RealRoutes-Auto.apk) (attached to every BeamDeck release) onto the phone and open it (allow the browser or file manager to install apps when asked). To build it instead: `cd realroutes-auto && ./gradlew installDebug` with the phone connected by USB (needs the Android SDK).
 2. Open **Real Routes** on the phone and enter the console's address (the same one the tablet uses).
 3. In **Android Auto settings**, tap **Version** ten times, then **⋮ → Developer settings → Unknown sources**, so Android Auto shows apps that didn't come from the Play Store.
 4. Start Android Auto (in BeamDeck: **Car → Android Auto**) and open **Real Routes** from its app list.
@@ -391,12 +421,12 @@ Bound in BeamNG under **Options → Controls** (search "BeamDeck"). All are unbo
 | Problem | Fix |
 | :--- | :--- |
 | Nothing new appears in BeamNG's UI apps | That is expected: open the **BeamDeck** window from the Start menu or app menu and keep it open while playing. |
-| Windows: "Windows protected your PC", or antivirus holds the setup | The setup is not code-signed. **More info → Run anyway**; it is built from this repository by [GitHub Actions](.github/workflows/windows.yml). |
+| Windows: "Windows protected your PC", or antivirus holds the setup | The setup is not code-signed. **More info → Run anyway**; it is built from this repository by [GitHub Actions](.github/workflows/build.yml). |
 | The window doesn't open, or the helper doesn't start (Windows) | `%LOCALAPPDATA%\BeamDeck\helper.log` (and `launcher.log` for source installs) show why. Include them when [reporting a problem](../../issues). |
 | `The argument 'install.ps1' to the -File parameter does not exist` | PowerShell is in the wrong folder (often `System32`). Use [the setup file](#windows), or `cd` into the BeamDeck folder first. |
 | "Game not connected" | Restart BeamNG after installing (it loads the mod at start). If BeamNG's folder was moved, set it under **Settings**. Check the mod is in `mods/unpacked/beamdeck` in BeamNG's user folder. |
 | No sound | The window must stay open; click once inside it. Check **Car audio** and the volume slider. |
-| YouTube links stop working | The Windows setup updates yt-dlp every few days: restart BeamDeck. Otherwise run `yt-dlp -U` or your package manager's update. |
+| YouTube links stop working | The Windows setup and the AppImage update yt-dlp every few days: restart BeamDeck. From source, run `yt-dlp -U` or your package manager's update. |
 
 ### Android Auto
 
@@ -445,20 +475,26 @@ Bound in BeamNG under **Options → Controls** (search "BeamDeck"). All are unbo
 | `realroutes-auto/` | The Real Routes app for Android Auto |
 | `install.sh`, `install.ps1` | Installers from the source files, for Linux and Windows |
 | `windows/` | The Windows app and `BeamDeck-Setup.exe` (PyInstaller and Inno Setup) |
+| `linux/` | The Linux `BeamDeck-x86_64.AppImage` |
 | `tests/` | Checks of which web requests the helper accepts |
 | `make-beammp-zip.sh`, `make-friend-zip.sh` | Build the server's mod package and the Windows package for other players |
 
 The full design, the reasoning behind it and the problems solved along the way are in [**docs/beamdeck.md**](docs/beamdeck.md). Google's Desktop Head Unit and NirSoft's `svcl.exe` are not included; it is downloaded from Google when asked for, and `svcl.exe` comes from NirSoft's site.
 
-### Building the Windows Setup
+### Building the Releases
 
-GitHub Actions builds `BeamDeck-Setup.exe` on every push that changes the app (download it from the run's **Artifacts**), tests it, and publishes a release for a version tag that matches `VERSION`:
+GitHub Actions ([`build.yml`](.github/workflows/build.yml)) builds and tests `BeamDeck-Setup.exe` and the AppImage on every push that changes the app (download them from the run's **Artifacts**). A version tag that matches `VERSION` publishes a release with both, plus the newest Real Routes APK:
 
 ```sh
-git tag v1.0.0 && git push origin v1.0.0
+git tag v1.2.0 && git push origin v1.2.0
 ```
 
-On a Windows PC: `py -3.12 -m pip install pyinstaller piper-tts mediapipe`, install Inno Setup 6, then `py -3.12 windows/build.py`. `python3 tests/test_requests.py` checks which requests the helper accepts, and `python3 tests/test_update.py` how updates are chosen and verified.
+On your own machine:
+
+* **Windows:** `py -3.12 -m pip install pyinstaller piper-tts mediapipe`, install Inno Setup 6, then `py -3.12 windows/build.py`.
+* **Linux** (x86-64, with [uv](https://docs.astral.sh/uv/)): `python3 linux/build.py`.
+
+`python3 tests/test_requests.py` checks which requests the helper accepts, and `python3 tests/test_update.py` how updates are chosen and verified.
 
 ## About This Project
 

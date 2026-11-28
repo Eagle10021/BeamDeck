@@ -1,0 +1,4 @@
+#!/bin/sh
+here="$(dirname "$(readlink -f "$0")")"
+# -s: packages installed in the user's own Python are ignored
+exec "$here/usr/python/bin/python3" -s -B "$here/usr/app/beamdeck_app.py" "$@"

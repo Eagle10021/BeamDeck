@@ -12,3 +12,8 @@ FRIEND-INSTALL.txt
 windows/build/
 windows/dist/
 windows/downloads/
+
+# Linux AppImage build
+linux/build/
+linux/dist/
+linux/downloads/

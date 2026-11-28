@@ -21,6 +21,9 @@ WINDOWS = os.name == "nt"
 # True in the packaged Windows app (windows/build.py): there is no separate Python, so scripts are run by the app's
 # helper program, and the game mod, the speech voice and yt-dlp updates are looked after here
 FROZEN = bool(getattr(sys, "frozen", False))
+# The Linux AppImage (linux/build.py) carries its own Python and libraries; APPIMAGE is the file that was started
+APPIMAGE = os.environ.get("APPIMAGE", "") if os.environ.get("BEAMDECK_PACKAGED") == "appimage" else ""
+PACKAGED = FROZEN or os.environ.get("BEAMDECK_PACKAGED") == "appimage"
 if WINDOWS:
     # under pythonw every console tool (ffmpeg, ffprobe, yt-dlp, svcl) would open a console window of its own;
     # and text output would be decoded as the ANSI code page (cp1252), garbling every non-ASCII title
@@ -168,12 +171,12 @@ def app_version():
         return ""
 
 
-# ---------------------------------------------------------------- packaged app (Windows setup)
+# ---------------------------------------------------------------- packaged app (Windows setup, Linux AppImage)
 def script_command(script, *args, python=None):
     """The command that runs one of BeamDeck's scripts: with Python, or through the packaged app's helper."""
     if FROZEN:
         return [os.path.join(os.path.dirname(sys.executable), "BeamDeckHelper.exe"), "--run", script, *args]
-    return [python or sys.executable, script, *args]
+    return [(None if PACKAGED else python) or sys.executable, script, *args]
 
 
 def install_mod():
@@ -392,7 +395,7 @@ def find_adb():
         if os.path.isdir(pk):
             cands += [os.path.join(pk, d, "platform-tools", "adb.exe") for d in os.listdir(pk) if d.startswith("Google.PlatformTools")]
     else:
-        cands = [os.path.expanduser("~/Android/Sdk/platform-tools/adb")]
+        cands = [os.path.join(DATA_DIR, "platform-tools", "adb"), os.path.expanduser("~/Android/Sdk/platform-tools/adb")]
     return next((c for c in cands if os.path.exists(c)), None)
 
 
@@ -664,12 +667,13 @@ def ensure_screen_file(key, src, is_stream):
     threading.Thread(target=screen_worker, args=(key, src, is_stream), daemon=True).start()
 
 
-# ---------------------------------------------------------------- updates of the packaged Windows app
+# ---------------------------------------------------------------- updates of the packaged app
 # A newer version is looked for among the project's releases and offered in the window. It is only installed when
-# the player presses Update: the new setup is downloaded, checked against the checksum GitHub publishes for it,
-# and run over the installed app, which opens again afterwards. Settings and files are kept.
+# the player presses Update: the new file is downloaded and checked against the checksum GitHub publishes for it.
+# On Windows the setup is run over the installed app, which opens again afterwards; on Linux the AppImage file is
+# replaced and the new version starts the next time. Settings and files are kept.
 REPO = "Eagle10021/BeamDeck"
-SETUP_NAME = "BeamDeck-Setup.exe"
+SETUP_NAME = "BeamDeck-Setup.exe" if WINDOWS else "BeamDeck-x86_64.AppImage"
 UPDATE_EVERY = 6 * 3600
 update = {"state": "idle", "release": None, "progress": 0, "error": "", "checked": 0.0}
 update_lock = threading.Lock()
@@ -703,7 +707,8 @@ def newest_release(releases, current):
 
 def update_status():
     r = update["release"] or {}
-    return {"supported": FROZEN, "current": app_version(), "state": update["state"], "progress": update["progress"],
+    return {"supported": FROZEN or bool(APPIMAGE), "platform": "windows" if WINDOWS else "linux",
+            "current": app_version(), "state": update["state"], "progress": update["progress"],
             "error": update["error"], "version": r.get("version", ""), "page": r.get("page", "")}
 
 
@@ -712,10 +717,10 @@ def update_changed():
 
 
 def update_check(force=False):
-    if not FROZEN:
+    if not (FROZEN or APPIMAGE):
         return update_status()
     with update_lock:
-        busy = update["state"] in ("downloading", "installing")
+        busy = update["state"] in ("downloading", "installing", "restart")
         if not busy and (force or time.time() - update["checked"] > UPDATE_EVERY):
             try:
                 request = urllib.request.Request(f"https://api.github.com/repos/{REPO}/releases?per_page=30",
@@ -730,11 +735,10 @@ def update_check(force=False):
     return update_status()
 
 
-def download_setup(release):
-    """Downloads the release's setup file. Returns its path once it matches the published checksum."""
-    folder = os.path.join(DATA_DIR, "update")
-    os.makedirs(folder, exist_ok=True)
-    path = os.path.join(folder, SETUP_NAME)
+def download_setup(release, path=None):
+    """Downloads the release's file. Returns its path once it matches the published checksum."""
+    path = path or os.path.join(DATA_DIR, "update", SETUP_NAME)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     digest, done = hashlib.sha256(), 0
     request = urllib.request.Request(release["url"], headers={"User-Agent": "BeamDeck"})
     with urllib.request.urlopen(request, timeout=60) as r, open(path + ".part", "wb") as f:
@@ -760,8 +764,23 @@ def run_setup(path):
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def replace_appimage(release):
+    """Puts the new AppImage in the old one's place. The running copy keeps using the old file until it closes."""
+    new = download_setup(release, APPIMAGE + ".new")      # beside it, so that the swap is a single rename
+    os.chmod(new, 0o755)
+    os.replace(new, APPIMAGE)
+
+
 def update_worker(release):
     try:
+        if APPIMAGE:
+            replace_appimage(release)
+            unit = os.environ.get("BEAMDECK_SERVICE", "")     # set when the helper runs as a login service
+            update.update(state="installing" if unit else "restart", progress=100)
+            update_changed()
+            if unit:
+                subprocess.run(["systemctl", "--user", "restart", "--no-block", unit], check=True)
+            return
         path = download_setup(release)
         update.update(state="installing", progress=100)
         update_changed()
@@ -775,7 +794,7 @@ def update_worker(release):
 
 def update_install():
     with update_lock:
-        if FROZEN and update["state"] == "available" and update["release"]:
+        if (FROZEN or APPIMAGE) and update["state"] == "available" and update["release"]:
             update.update(state="downloading", progress=0, error="")
             threading.Thread(target=update_worker, args=(update["release"],), daemon=True).start()
     return update_status()
@@ -1017,6 +1036,7 @@ def aa_run():
             if not os.path.exists(os.path.join(DHU_DIR, exe)):
                 aa_set("error", "Android Auto's head unit isn't installed. " + (
                     "Run BeamDeck-Setup.exe again and tick Android Auto." if FROZEN else
+                    "Run the AppImage once with --get-android-auto." if PACKAGED else
                     "Run the installer again with -AndroidAuto (Windows) / install.sh (Linux)."))
                 time.sleep(5)
                 continue
@@ -2323,7 +2343,7 @@ SAY_DIR = os.path.join(CACHE, "say")
 
 def tts_available():
     py, model = piper_paths()
-    engine = importlib.util.find_spec("piper") is not None if FROZEN else os.path.exists(py)
+    engine = importlib.util.find_spec("piper") is not None if PACKAGED else os.path.exists(py)
     return not TTS["failed"] and engine and bool(model) and os.path.exists(model)
 
 
@@ -2410,7 +2430,7 @@ def open_head_host():
     # the native tracker (realroutes/headtrack.py, no window, so nothing pauses it behind the game) when its environment
     # is installed (install.sh / install.ps1: <data>/headtrack with mediapipe and opencv); else the browser page
     py = os.path.join(DATA_DIR, "headtrack", "Scripts", "python.exe") if WINDOWS else os.path.join(DATA_DIR, "headtrack", "bin", "python")
-    native = all(importlib.util.find_spec(m) for m in ("mediapipe", "cv2")) if FROZEN else os.path.exists(py)
+    native = all(importlib.util.find_spec(m) for m in ("mediapipe", "cv2")) if PACKAGED else os.path.exists(py)
     if native:
         HEAD_HOST["proc"] = subprocess.Popen(script_command(os.path.join(HERE, "realroutes", "headtrack.py"), "--helper",
                                                             f"http://127.0.0.1:{PORT}/routes", python=py),
@@ -2848,7 +2868,7 @@ class H(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    if FROZEN:
+    if PACKAGED:
         try:
             install_mod()                       # also brings an older mod up to this app's version
         except OSError as e:

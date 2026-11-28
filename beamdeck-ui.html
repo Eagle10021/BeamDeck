@@ -1945,19 +1945,20 @@
     document.querySelectorAll("nav button").forEach(b => b.onclick = () => showTab(b.dataset.tab))
     showTab(new URLSearchParams(location.search).get("tab") || opts.tab)
 
-    // ---------------- updates (the Windows setup) ----------------
+    // ---------------- updates (the Windows setup and the Linux AppImage) ----------------
     let pageVersion = null, updateLater = ""
     function onUpdate(u) {
       if (!u.supported) return
       $("aboutCard").style.display = ""
       const busy = u.state === "downloading" || u.state === "installing"
-      const offered = (u.state === "available" && u.version !== updateLater) || busy
+      const offered = (u.state === "available" && u.version !== updateLater) || busy || u.state === "restart"
       $("updateCard").style.display = offered || (u.state === "error" && u.version) ? "" : "none"
       $("updText").textContent = u.state === "downloading" ? `Downloading BeamDeck ${u.version}… ${u.progress}%`
         : u.state === "installing" ? "Installing the update. BeamDeck closes for a moment and comes back."
+        : u.state === "restart" ? `BeamDeck ${u.version} is installed. Close BeamDeck and open it again to use it.`
         : u.state === "error" ? u.error : `BeamDeck ${u.version} is available (you have ${u.current}).`
       $("updNow").style.display = u.state === "available" ? "" : "none"
-      $("updLater").style.display = busy ? "none" : ""
+      $("updLater").style.display = busy || u.state === "restart" ? "none" : ""
       $("updNotes").href = u.page
       $("updNotes").style.display = u.page && !busy ? "" : "none"
       $("updStatus").textContent = `Version ${u.current}. ` + (u.state === "available" ? `${u.version} is available.`

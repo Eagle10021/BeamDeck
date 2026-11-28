@@ -7,6 +7,8 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 PORT = int(os.environ.get("BEAMDECK_PORT", "47130"))
 WINDOWS = os.name == "nt"
 FROZEN = bool(getattr(sys, "frozen", False))      # the packaged Windows app
+APPIMAGE = os.environ.get("BEAMDECK_PACKAGED") == "appimage"
+helper = None                                     # the helper this AppImage started, if it did
 if WINDOWS:
     CONFIG = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "BeamDeck", "config.json")
     DATA = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "BeamDeck")
@@ -25,6 +27,7 @@ def helper_up():
 
 
 def start_helper():
+    global helper
     server = os.path.join(HERE, "beamdeck-server.py")
     if WINDOWS:
         log = open(os.path.join(DATA, "helper.log"), "w")       # pythonw has no console: keep its errors
@@ -37,11 +40,15 @@ def start_helper():
             flags = 0x00000008 | 0x00000200                      # detached, new process group: survives this window
         subprocess.Popen(command, creationflags=flags, stdout=log, stderr=subprocess.STDOUT,
                          stdin=subprocess.DEVNULL)
+    elif APPIMAGE:                                # the helper runs from the AppImage, for as long as BeamDeck is open
+        with open(os.path.join(DATA, "helper.log"), "w") as log:
+            helper = subprocess.Popen([sys.executable, server], stdout=log, stderr=subprocess.STDOUT,
+                                      stdin=subprocess.DEVNULL, start_new_session=True)
     else:
         if subprocess.run(["systemctl", "--user", "start", "beamdeck"], capture_output=True).returncode != 0:
             subprocess.Popen([sys.executable, server], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              start_new_session=True)
-    for _ in range(150 if FROZEN else 50):      # a first start of the packaged app is slow (virus scanners)
+    for _ in range(150 if FROZEN or APPIMAGE else 50):   # a first start of a packaged app is slow
         if helper_up():
             return True
         time.sleep(0.2)
@@ -68,6 +75,32 @@ def find_browser():
         if shutil.which(b):
             return b
     return None
+
+
+def window_entries(browser):
+    """Linux: gives BeamDeck's windows their name and icon. On Wayland a Chromium app window is identified by its
+    address (--class is ignored), so the desktop looks for an entry of that name; these ones are hidden from the
+    application menu."""
+    data = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    icon = os.path.join(data, "icons", "hicolor", "scalable", "apps", "beamdeck.svg")
+    name = os.path.basename(browser).lower()
+    prefix = next((p for word, p in (("edge", "msedge"), ("brave", "brave"), ("vivaldi", "vivaldi")) if word in name),
+                  "chrome")                                   # Chromium names its windows like Chrome does
+    start = os.environ.get("APPIMAGE") if APPIMAGE else os.path.join(HERE, "beamdeck")
+    command = '"' + start.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%") + '"'
+    try:
+        os.makedirs(os.path.dirname(icon), exist_ok=True)
+        os.makedirs(os.path.join(data, "applications"), exist_ok=True)
+        shutil.copyfile(os.path.join(HERE, "beamdeck-icon.svg"), icon)
+        for page, title in (("", "BeamDeck"), ("routes_", "Real Routes")):
+            path = os.path.join(data, "applications", f"{prefix}-127.0.0.1__{page}-Default.desktop")
+            text = (f"[Desktop Entry]\nType=Application\nName={title}\nExec={command}\nIcon={icon}\n"
+                    f"NoDisplay=true\nStartupWMClass={prefix}-127.0.0.1__{page}-Default\n")
+            if not os.path.exists(path) or open(path).read() != text:
+                with open(path, "w") as f:
+                    f.write(text)
+    except OSError as e:                                      # only the icon is lost
+        print("BeamDeck: the window's icon couldn't be set up:", e, file=sys.stderr)
 
 
 def fail(msg):
@@ -99,6 +132,39 @@ def raise_window(wait=0):
     return True
 
 
+def window_open():
+    """Whether a BeamDeck window is connected to the helper."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/debug", timeout=3) as r:
+            clients = json.load(r).get("clients", [])
+    except Exception:
+        return False
+    return any(str(c.get("origin", "")).rstrip("/") in (f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}")
+               for c in clients)
+
+
+def stay_while_open():
+    """The AppImage stays running, with its helper, until no BeamDeck window has been open for a while."""
+    import signal
+    stop = []
+    for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(number, lambda *_: stop.append(True))
+    wait = float(os.environ.get("BEAMDECK_IDLE_SECONDS", "30"))
+    deadline = time.time() + max(120, wait) if "BEAMDECK_IDLE_SECONDS" not in os.environ else time.time() + wait
+    try:
+        while not stop and helper.poll() is None and time.time() < deadline:
+            if window_open():
+                deadline = time.time() + wait
+            time.sleep(1)
+    finally:
+        if helper.poll() is None:
+            helper.terminate()
+            try:
+                helper.wait(10)
+            except subprocess.TimeoutExpired:
+                helper.kill()
+
+
 def main():
     if WINDOWS and helper_up() and raise_window():
         return
@@ -112,6 +178,8 @@ def main():
     browser = find_browser()
     if not browser:
         fail(f'No Chromium-based browser found (set "browser" in {CONFIG})')
+    if not WINDOWS:
+        window_entries(browser)
     if WINDOWS:
         # the launcher was started from the Start menu and may take the foreground; an already running browser that
         # opens the window may not, so its window would open behind everything else unless that right is passed on
@@ -128,6 +196,8 @@ def main():
     open(os.path.join(DATA, "window.pid"), "w").write(str(p.pid))
     if WINDOWS:
         raise_window(wait=15)    # a running Edge opens it behind whatever has focus; bring it forward ourselves
+    elif APPIMAGE and helper:
+        stay_while_open()
 
 
 if __name__ == "__main__":
