@@ -1,0 +1,112 @@
+"""Riders' taste in cars (normal Rides mode): what they say about the colour, the livery and the model when they get in.
+
+A rider's taste comes from their name, so the same rider likes the same things every time. The car's paint, skin and
+model name arrive from the game (the "car" message). Nothing here changes the rating: a car a rider likes only
+earns a slightly bigger tip.
+"""
+import colorsys
+import random
+
+FAMILIES = ["red", "orange", "yellow", "green", "blue", "purple", "pink", "black", "white", "grey", "brown"]
+
+
+def colour_name(rgb):
+    """A plain colour word for a paint colour (r, g, b in 0..1), and its family for tastes."""
+    try:
+        r, g, b = [max(0.0, min(1.0, float(x))) for x in rgb[:3]]
+    except (TypeError, ValueError, IndexError):
+        return None, None
+    h, s, v = colorsys.rgb_to_hsv(r, g, b)
+    h *= 360
+    if v < 0.13:
+        return "black", "black"
+    if s < 0.12:
+        if v > 0.86:
+            return "white", "white"
+        return ("silver", "grey") if v > 0.5 else ("grey", "grey")
+    if h < 15 or h >= 345:
+        return ("pink", "pink") if (s < 0.55 and v > 0.75) else ("red", "red") if v > 0.35 else ("maroon", "red")
+    if h < 40:
+        if v < 0.55:
+            return "brown", "brown"
+        return ("cream", "white") if s < 0.3 else ("orange", "orange")
+    if h < 65:
+        return ("cream", "white") if (s < 0.3 and v > 0.7) else ("yellow", "yellow")
+    if h < 165:
+        return "green", "green"
+    if h < 195:
+        return "teal", "blue"
+    if h < 255:
+        return "blue", "blue"
+    if h < 290:
+        return "purple", "purple"
+    return ("pink", "pink") if (s < 0.6 and v > 0.7) else ("magenta", "pink")
+
+
+def livery_name(skin):
+    """A skin id as words, or None for the plain factory paint."""
+    if not skin or not isinstance(skin, str):
+        return None
+    s = skin.strip().lower()
+    if s in ("", "base", "default", "none", "nil", "factory"):
+        return None
+    return s.replace("_", " ").replace("-", " ").title()
+
+
+def taste(name):
+    """This rider's likes: two favourite colour families, one they dislike, and how they feel about loud paint jobs."""
+    rng = random.Random("taste|" + str(name))
+    fams = FAMILIES[:]
+    rng.shuffle(fams)
+    return {"likes": fams[:2], "dislikes": fams[2], "livery": rng.choices(["loves", "meh", "loud"], [0.5, 0.35, 0.15])[0],
+            "chatty": rng.random() < 0.7, "model_fan": rng.random() < 0.25}
+
+
+def _a(word):
+    return "an" if word[0] in "aeiou" else "a"
+
+
+def remark(name, car, dmg=0.0, rng=random):
+    """(what the rider says as they get in, how much they like the car -1..+1), or (None, 0) when they say nothing."""
+    t = taste(name)
+    if not car or not t["chatty"] or rng.random() > 0.8:
+        return None, 0.0
+    col, fam = colour_name(car.get("rgb") or [])
+    liv = livery_name(car.get("skin"))
+    nm = car.get("name")
+    options, score = [], 0.0
+    if dmg and dmg > 0.25:
+        options.append(("Uh, is the car supposed to look like that?", -0.3))
+    if liv:
+        if t["livery"] == "loves":
+            options += [(f"That paint job is amazing! Is that the {liv}?", 1.0), ("Wow, the livery is something else.", 1.0)]
+        elif t["livery"] == "loud":
+            options.append(("That's a very... bold paint job. I like it, I think.", -0.3))
+        else:
+            options.append((f"Interesting design on the car. {liv}, right?", 0.3))
+    if col:
+        if fam in t["likes"]:
+            options += [(f"Oh, I love {_a(col)} {col} car!", 1.0), (f"{col.title()}! My favourite colour. Good start.", 1.0)]
+        elif fam == t["dislikes"]:
+            options.append((f"{col.title()}, huh. Not my colour, but it's a nice car.", -0.4))
+        else:
+            options.append((f"Nice {col} paint, very clean.", 0.3))
+    if nm and (t["model_fan"] or not options):
+        options += [(f"Is this {_a(nm)} {nm}? I've always wanted to ride in one.", 0.6), (f"{_a(nm).title()} {nm}! My uncle had one.", 0.4)]
+    if not options:
+        return None, 0.0
+    # the livery and favourite colour remarks win when they exist
+    strong = [o for o in options if o[1] >= 1.0] or options
+    text, score = rng.choice(strong)
+    return text, score
+
+
+def goodbye(name, car, score, rng=random):
+    """A parting word about the car for a rider who liked it, or None."""
+    if score < 0.5:
+        return None
+    col, _ = colour_name((car or {}).get("rgb") or [])
+    nm = (car or {}).get("name")
+    return rng.choice([x for x in [f"Love the {col} car, by the way." if col else None,
+                                   f"Great {nm}, by the way." if nm else None,
+                                   "Lovely car, by the way."] if x])

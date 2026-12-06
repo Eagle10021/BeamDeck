@@ -55,6 +55,129 @@ for _ in range(600):                     # a parked car for a minute: it creeps 
 check("closes in on a parked car", (h.dist or 0) < d0 - 150, f"{d0:.0f} -> {h.dist and round(h.dist)}")
 check("map icon only when near", h.view()["show"] == (h.dist is not None and h.dist <= horror.SHOW_M))
 
+# a paused game freezes it
+r = make()
+h = r.horror
+h.set_on(True)
+h.update(pose(0, 0, 0))
+before = h.pos
+for _ in range(200):
+    clock[0] += 0.1
+    h.update(dict(pose(0, 0, 0), paused=True))
+check("does not move while the game is paused", h.pos == before)
+
+# it follows roads: an L-shaped road, car at the far end of the second leg
+import json as _j
+rf = os.path.join(tempfile.mkdtemp(), "roads.json")
+pts = [(0, 0)] + [(0, e) for e in range(100, 1301, 100)] + [(n, 1300) for n in range(100, 1301, 100)]   # (north m, east m)
+segs = [[a[0] / 110574, a[1] / 111320, b[0] / 110574, b[1] / 111320, 1.0] for a, b in zip(pts, pts[1:])]
+_j.dump({"segs": segs}, open(rf, "w"))
+r = make()
+h = r.horror
+h.road_file = rf
+h.set_on(True)
+carp = (1300 / 110574, 1300 / 111320)
+h.update(dict(pose(*carp, 0.0)))
+start = h.pos
+check("spawns on the road", any(abs(start[0] - sg[0]) < 2e-5 and abs(start[1] - sg[1]) < 2e-5 or (abs(start[0] - sg[2]) < 2e-5 and abs(start[1] - sg[3]) < 2e-5) for sg in segs))
+off = []
+closest = 1e9
+for _ in range(5000):
+    clock[0] += 0.1
+    h.update(dict(pose(*carp, 0.0)))
+    if h.dist:
+        closest = min(closest, h.dist)
+    if h.pos and h.dist and h.dist > 60:
+        # distance from the road (the L): north line at east=1300, east line at north=0
+        n, e = h.pos[0] * 110574, h.pos[1] * 111320
+        off.append(min(abs(n), abs(e - 1300)) if (n <= 1 or e >= 1299) else 9999)
+check("stays on the road while it walks", off and max(off) < 8, f"max {max(off) if off else None:.1f} m off")
+check("arrives along the road", closest < 40, f"closest {closest:.0f} m")
+
+# noise: horn, and revving in neutral, push it back; revving in gear does not
+def after(extra, secs=4.0):
+    random.seed(3)
+    rr = make(); hh = rr.horror
+    hh.set_on(True)
+    hh.update(pose(0, 0, 0))
+    hh.pos = (150 / 110574, 0.0); hh.mode, hh.mode_until = "stalk", clock[0] + 1e6
+    for _ in range(5):
+        clock[0] += 0.1; hh.update(pose(0, 0, 0))
+    seen = False
+    for _ in range(int(secs * 10)):
+        clock[0] += 0.1
+        hh.update(dict(pose(0, 0, 0), **extra))
+        seen = seen or hh.scared
+    return hh.dist, seen
+
+
+ctl, _ = after({})
+d, sc = after({"hn": 1})
+check("the horn backs it off a little", sc and d > ctl + 4, f"{ctl:.0f} -> {d:.0f}")
+d, sc = after({"rpm": 4000, "mxr": 6500, "thr": 1, "gear": 0})
+check("revving in neutral backs it off", sc and d > ctl + 4, f"{ctl:.0f} -> {d:.0f}")
+d, sc = after({"rpm": 4000, "mxr": 6500, "thr": 1, "gear": 2})
+check("revving in gear does nothing", not sc and abs(d - ctl) < 1, f"{ctl:.0f} -> {d:.0f}")
+d, sc = after({"rpm": 4000, "mxr": 6500, "thr": 1, "gear": "N"})
+check("an automatic in N counts as neutral", sc)
+d, sc = after({"hn": 1})
+check("only a little: under 40 m", d - ctl < 40, f"{d - ctl:.0f} m")
+
+# the way to the shelter leads away from it: a T of roads, car at the junction, entity up the north arm
+tf = os.path.join(tempfile.mkdtemp(), "roads.json")
+pts2 = [(n, 0) for n in range(-1500, 1501, 100)]                       # north-south road
+pts3 = [(0, e) for e in range(100, 1501, 100)] + [(0, -e) for e in range(100, 1501, 100)]   # east-west road
+segs2 = [[a[0] / 110574, a[1] / 111320, b[0] / 110574, b[1] / 111320, 1.0] for a, b in zip(pts2, pts2[1:])]
+segs2 += [[0, 0, 0, 100 / 111320, 1.0], [0, 0, 0, -100 / 111320, 1.0]]
+segs2 += [[a[0] / 110574, a[1] / 111320, b[0] / 110574, b[1] / 111320, 1.0] for a, b in zip(pts3[:14], pts3[1:14])]
+_j.dump({"segs": segs2}, open(tf, "w"))
+r = make()
+h = r.horror
+h.road_file = tf
+h.set_on(True)
+h.update(pose(0, 0, 0))
+h.pos = (500 / 110574, 0.0)                                              # 500 m up the north arm
+north_shelter, south_shelter = (-1200 / 110574, 0.0), (1200 / 110574, 0.0)
+check("a shelter toward it is rejected", not h.route_clear((0, 0), south_shelter))
+check("a shelter away from it is accepted", h.route_clear((0, 0), north_shelter))
+random.seed(5)
+for _ in range(10):
+    h.haunt((0, 0), north_shelter)
+    check_pos = h.pos
+    if h._gap(check_pos, h._route((0, 0), north_shelter), skip=120) < 300:
+        failed.append("haunt placed it on the way to the shelter")
+        break
+else:
+    print("PASS haunt keeps it off the way to the shelter")
+
+# Rides' clock stands still while the game is paused: an offer does not run out
+r = make()
+r.state = "online"
+r.pose = pose(0, 0, 0)
+r.horror.set_on(False)
+r.req = {"name": "T", "offered_at": horror.gclock(), "mood": {}, "pickup": {"lat": 0, "lon": 0}, "dest": {"lat": 0.01, "lon": 0},
+         "party": [], "km": 1, "fare": 5, "avatar": None, "mins": 3, "rating": 4.8, "surge": 1.0, "pickup_m": 100,
+         "credit": None, "rides": 10, "since": "2020", "jolts": 0, "crash": 0, "speeding_s": 0.0, "_danger": 0.0}
+r.state = "offered"
+left0 = r.view()["req"]["left_s"] if r.view().get("req") else None
+for _ in range(300):                     # 30 s paused
+    clock[0] += 0.1
+    r.update(dict(pose(0, 0, 0), paused=True))
+left1 = r.view()["req"]["left_s"] if r.view().get("req") else None
+check("an offer's countdown stands still while paused", left0 is not None and left0 == left1, f"{left0} -> {left1}")
+horror.PAUSED[0] = 0.0
+
+# rider taste in cars
+import taste
+check("pink paint is named pink", taste.colour_name((0.96, 0.82, 0.81))[0] == "pink")
+check("a rider's taste is stable", taste.taste("Ava") == taste.taste("Ava"))
+car = {"name": "Covet", "rgb": (0.96, 0.82, 0.81), "skin": "requiem_of_tides"}
+random.seed(2)
+said = [taste.remark(n, car)[0] for n in ["A", "B", "C", "D", "E", "F", "G", "H"]]
+check("some riders comment on the car", any(said), str([x for x in said if x][:2]))
+check("no car info means no remark", taste.remark("A", {})[0] is None)
+check("a liking raises the tip, not the rating", taste.goodbye("A", car, 1.0) is not None and taste.goodbye("A", car, 0.0) is None)
+
 # a car at speed outruns it
 r = make()
 h = r.horror

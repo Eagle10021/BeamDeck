@@ -781,6 +781,8 @@ class Helper:
                             self._record(self.shift)
                     else:
                         self.rides.update(m)
+                elif m.get("type") == "car":
+                    self.rides.car = m.get("car") or {}
                 elif m.get("type") == "career":
                     self.on_career(m)
                 elif m.get("type") == "places":
@@ -811,6 +813,7 @@ class Helper:
                     self.level = m.get("level")
                     if m.get("roads"):
                         self.roads_file = m["roads"]
+                        self.rides.horror.road_file = m["roads"]
                     if m.get("buslines"):
                         self._load_stock(m["buslines"])
                     elif self.flat:

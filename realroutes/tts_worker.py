@@ -12,6 +12,12 @@ import wave
 
 from piper import PiperVoice, SynthesisConfig
 
+try:
+    import lowprio
+    lowprio.limit()
+except ImportError:
+    pass
+
 
 def main():
     voice = PiperVoice.load(sys.argv[1])

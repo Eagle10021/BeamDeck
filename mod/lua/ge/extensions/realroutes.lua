@@ -5,7 +5,7 @@
 -- Needs BeamNG.Earth (its modding API gives real coordinates). The bus displays work on the stock city bus.
 local M = {}
 
-local MOD_VERSION = 9              -- the helper (freight.py MOD_REQUIRED) warns when the game runs an older copy of this file
+local MOD_VERSION = 12              -- the helper (freight.py MOD_REQUIRED) warns when the game runs an older copy of this file
 
 local socket = require("socket")
 local udp
@@ -529,7 +529,7 @@ obj:queueGameEngineLua("if realroutes then realroutes.onVeh(" .. serialize({
   d = ev.dooropen or 0, k = ev.kneel or 0,
   gx = sensors.gx2 or sensors.gx or 0, gy = sensors.gy2 or sensors.gy or 0, bus = c ~= nil,
   l = ev.lights_state or ev.lowbeam or 0,
-  rpm = ev.rpm, gear = ev.gear, fuel = ev.fuel, fuelL = ev.fuelVolume, fuelCap = ev.fuelCapacity,
+  rpm = ev.rpm, thr = ev.throttle, hn = ev.horn, mxr = (function() local ok, e = pcall(function() return powertrain.getDevice("mainEngine").maxRPM end) return ok and e or nil end)(), gear = ev.gear, fuel = ev.fuel, fuelL = ev.fuelVolume, fuelCap = ev.fuelCapacity,
   wT = ev.watertemp, oT = ev.oiltemp, odo = ev.odometer, trip = ev.trip, pb = ev.parkingbrake,
   load = ev.engineLoad, eng = ev.engineRunning, boost = ev.turboBoost, chk = ev.checkengine, lowf = ev.lowfuel,
   dmg = beamstate.damage, mass = rrMass,
@@ -1535,11 +1535,55 @@ end
 local handlers = {}
 
 -- ---- horror mode: the entity as a pair of dim red eyes out in the dark, where the helper says it is ----
-local hz = {on = false, level = 0, dist = nil, bearing = nil, eyes = {}, pos = nil}
+local hz = {on = false, level = 0, dist = nil, bearing = nil, eyes = {}, pos = nil, body = nil}
+
+-- its body: a tall, thin, dark figure built from boxes (feet at z 0, facing +Y), written as a small shape file
+-- the first time it is needed. Long arms, a narrow head: wrong in a way that is hard to place.
+local BODY_PARTS = {          -- {x0, x1, y0, y1, z0, z1}
+  {-0.20, -0.06, -0.08, 0.08, 0.00, 1.25}, {0.06, 0.20, -0.08, 0.08, 0.00, 1.25},     -- legs
+  {-0.22, 0.22, -0.11, 0.11, 1.25, 2.05},                                              -- torso
+  {-0.33, -0.23, -0.05, 0.05, 0.45, 2.00}, {0.23, 0.33, -0.05, 0.05, 0.45, 2.00},     -- arms hang to the knees
+  {-0.04, 0.04, -0.04, 0.04, 2.05, 2.18},                                              -- neck
+  {-0.09, 0.09, -0.11, 0.11, 2.18, 2.55},                                              -- head
+}
+local function bodyDae(mat)
+  local pos, idx, vi = {}, {}, 0
+  for _, b in ipairs(BODY_PARTS) do
+    local x0, x1, y0, y1, z0, z1 = b[1], b[2], b[3], b[4], b[5], b[6]
+    local v = {{x0,y0,z0},{x1,y0,z0},{x1,y1,z0},{x0,y1,z0},{x0,y0,z1},{x1,y0,z1},{x1,y1,z1},{x0,y1,z1}}
+    for _, q in ipairs(v) do pos[#pos + 1] = string.format("%g %g %g", q[1], q[2], q[3]) end
+    for _, f in ipairs({{0,3,2,1},{4,5,6,7},{0,1,5,4},{1,2,6,5},{2,3,7,6},{3,0,4,7}}) do
+      local a, b2, c, d = vi + f[1], vi + f[2], vi + f[3], vi + f[4]
+      idx[#idx + 1] = string.format("%d %d %d %d %d %d", a, b2, c, a, c, d)
+    end
+    vi = vi + 8
+  end
+  return string.format([[<?xml version="1.0" encoding="utf-8"?>
+<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1"><asset><unit name="meter" meter="1"/><up_axis>Z_UP</up_axis></asset>
+<library_effects><effect id="fx"><profile_COMMON><technique sid="c"><lambert><diffuse><color>0.03 0.03 0.035 1</color></diffuse></lambert></technique></profile_COMMON></effect></library_effects>
+<library_materials><material id="%s" name="%s"><instance_effect url="#fx"/></material></library_materials>
+<library_geometries><geometry id="body"><mesh>
+<source id="p"><float_array id="pa" count="%d">%s</float_array><technique_common><accessor source="#pa" count="%d" stride="3"><param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/></accessor></technique_common></source>
+<vertices id="v"><input semantic="POSITION" source="#p"/></vertices>
+<triangles material="%s" count="%d"><input semantic="VERTEX" source="#v" offset="0"/><p>%s</p></triangles>
+</mesh></geometry></library_geometries>
+<library_visual_scenes><visual_scene id="s"><node id="base00" name="base00" type="NODE"><node id="start01" name="start01" type="NODE"><node id="body_a2" name="body_a2" type="NODE"><instance_geometry url="#body" name="body_a2"><bind_material><technique_common><instance_material symbol="%s" target="#%s"/></technique_common></bind_material></instance_geometry></node></node></node></visual_scene></library_visual_scenes>
+<scene><instance_visual_scene url="#s"/></scene></COLLADA>
+]], mat, mat, #pos * 3, table.concat(pos, " "), #pos, mat, #idx * 2, table.concat(idx, " "), mat, mat)
+end
+local function hzMakeBody()
+  local path = MEDIA .. "cards/entity_body_v1.dae"
+  writeFile(path, bodyDae("rr_entity_body"))
+  material("rr_entity_body", nil, {0.025, 0.025, 0.03, 1})
+  local o = newStatic(path, true)
+  hz.body = o
+  return o
+end
 local EYE_SEE_M = 300                                    -- farther than this nothing is drawn
 local function hzClear()
   for _, o in ipairs(hz.eyes) do pcall(function() o:delete() end) end
-  hz.eyes, hz.pos = {}, nil
+  if hz.body then pcall(function() hz.body:delete() end) end
+  hz.eyes, hz.pos, hz.body = {}, nil, nil
 end
 local function hzMakeEyes()
   for i = 1, 2 do
@@ -1569,12 +1613,20 @@ local function hzUpdate(dt)
   target.z = vp.z                                       -- the car's height: close enough for a light in the dark
   if #hz.eyes == 0 then hzMakeEyes() end
   hz.pos = hz.pos and (hz.pos + (target - hz.pos) * math.min(1, dt * 4)) or target
+  local gz = be:getSurfaceHeightBelow(vec3(hz.pos.x, hz.pos.y, vp.z + 40))   -- the ground under it
+  if gz and gz > -1e5 and math.abs(gz - vp.z) < 60 then hz.pos.z = gz else hz.pos.z = vp.z - 0.4 end
+  if not hz.body then hzMakeBody() end
+  local face = vec3(vp.x - hz.pos.x, vp.y - hz.pos.y, 0)
+  if face:length() > 0.1 then
+    local q = quatFromDir(face:normalized(), vec3(0, 0, 1))
+    hz.body:setPosRot(hz.pos.x, hz.pos.y, hz.pos.z, q.x, q.y, q.z, q.w)
+  end
   local side = vec3(math.cos(b), -math.sin(b), 0) * 0.32
   local t = os.clockhp()
   local flick = (math.sin(t * 23) * math.sin(t * 7.3) > 0.82) and 0.15 or 1   -- now and then they gutter
   local k = flick * (0.7 + 0.3 * hz.level / 3)
   for i, o in ipairs(hz.eyes) do
-    local p = hz.pos + (i == 1 and side or -side) + vec3(0, 0, 1.9)
+    local p = hz.pos + (i == 1 and side or -side) * 0.3 + vec3(0, 0, 2.38)
     o:setPosition(p)
     o:setField("brightness", 0, tostring(2.2 * k))
     o:setField("radius", 0, tostring(5 + hz.level * 3))
@@ -1631,6 +1683,28 @@ handlers.kneel = function() vehLua('local c = controller.getController("bus") if
 handlers.hazards = function() vehLua("electrics.toggle_warn_signal()") end
 handlers.notify = function(c) message(c.text, c.secs) end
 handlers.vehicles = function() listVehicles() end
+
+-- what the player's car looks like (riders comment on its colour, livery and model): model name, paint, skin
+local function carInfo()
+  local v = player()
+  if not v then return nil end
+  local info = {model = v:getJBeamFilename()}
+  pcall(function()
+    local d = core_vehicle_manager.getPlayerVehicleData()
+    local cfg = d and d.config
+    if cfg then
+      info.skin = type(cfg.skin) == "string" and cfg.skin or nil
+      local p = cfg.paints and cfg.paints[1]
+      local c = p and (p.baseColor or p.color)
+      if c then info.rgb = {c[1], c[2], c[3]} end
+    end
+  end)
+  pcall(function()
+    local m = core_vehicles.getModel(info.model)
+    if m and m.model then info.name, info.brand, info.type = m.model.Name, m.model.Brand, m.model.Type end
+  end)
+  return info
+end
 -- ---- CareerMP (our 0.40 fork): jobs, the hourly payslip and the shared clock live in careerMPJobs / careerMPWorld;
 -- Real Routes reports what each job earned and shows the jobs on the tablet. Without CareerMP these do nothing.
 local function careerJobs() return rawget(_G, "careerMPJobs") end
@@ -1827,6 +1901,8 @@ local function onUpdate(dtReal)
           roads = isFlat and exportRoads() or nil, buslines = isFlat and exportBuslines() or nil,
           freightSites = isFlat and exportFreightSites() or nil})
     sendCareer()                                         -- the jobs and the clock for the tablet (CareerMP only)
+    local okc, ci = pcall(carInfo)
+    if okc and ci then ci.type_ = nil; send({type = "car", car = ci}) end
   end
   if not (a and a.ready and a.ready()) then return end
   local p = a.pose()
@@ -1842,7 +1918,7 @@ local function onUpdate(dtReal)
         ready = true, limit = lim and lim.ms or nil, earth = a.earthVersion and a.earthVersion() or nil,
         flat = (a == flat) or nil, lights = (veh.l or 0) > 0,
         -- the truck: gauges, trailer count and the state of its controls (the freight panel)
-        rpm = veh.rpm, gear = veh.gear, fuel = veh.fuel, fuelL = veh.fuelL, fuelCap = veh.fuelCap, wT = veh.wT, oT = veh.oT,
+        rpm = veh.rpm, thr = veh.thr, hn = veh.hn, mxr = veh.mxr, gear = veh.gear, fuel = veh.fuel, fuelL = veh.fuelL, fuelCap = veh.fuelCap, wT = veh.wT, oT = veh.oT,
         odo = veh.odo, trip = veh.trip, pb = veh.pb, load = veh.load, eng = veh.eng, boost = veh.boost, chk = veh.chk,
         lowf = veh.lowf, dmg = veh.dmg, mass = veh.mass, tr = trailerCount(),
         ret = veh.ret, retL = veh.retL, retA = veh.retA, retAuto = veh.retAuto, cb = veh.cb, cbL = veh.cbL, cbOn = veh.cbOn,

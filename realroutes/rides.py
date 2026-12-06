@@ -7,6 +7,8 @@ States: offline -> online (waiting for a request) -> offered (a request card, ac
 """
 import json, math, os, random, re, time
 import people
+from horror import gclock, PAUSED
+import taste
 
 OFFER_S = 20
 PICKUP_M, STOPPED_MS = 40, 1.0
@@ -65,7 +67,7 @@ def dist_m(a, b):
 
 def now_ok(obj, gap):
     """True at most once per `gap` seconds for this object (keeps the passengers from talking over each other)."""
-    t = time.time()
+    t = gclock()
     if t - getattr(obj, "_say_t", 0) < gap:
         return False
     obj._say_t = t
@@ -98,6 +100,8 @@ class Rides:
         self.state = "offline"
         self.req = None                      # the current request / trip
         self.pose = None
+        self._paused_at = 0.0
+        self.car = {}                  # the player's car (model name, paint, skin) from the game
         self.places = []                     # nearby candidates (pickups)
         self.far = []                        # candidates for destinations
         self.places_at = None                # where the pool was fetched
@@ -364,7 +368,7 @@ class Rides:
             self.summary = None
             self.session = {"start": round(time.time()), "earned": 0.0, "trips": 0, "tips": 0.0, "km": 0.0,
                             "stars": [], "best_tip": 0.0, "cancelled": 0, "offers": 0, "accepted": 0}
-            self.next_req_at = time.time() + 5
+            self.next_req_at = gclock() + 5
             self.note("ok", "Online: waiting for requests")
             self.places_at = None
         elif not on:
@@ -384,13 +388,13 @@ class Rides:
         la = self.pose["lat"] + 4.0 * math.cos(hd) / 110574
         lo = self.pose["lon"] + 4.0 * math.sin(hd) / (111320 * math.cos(math.radians(self.pose["lat"])))
         self._standee(la, lo, avatar)
-        self._standee_off_at = time.time() + 15
+        self._standee_off_at = gclock() + 15
 
     def accept(self):
         if self.state != "offered":
             return
         r = self.req
-        r["accepted_at"] = time.time()
+        r["accepted_at"] = gclock()
         self.stats["accepted"] = self.stats.get("accepted", 0) + 1
         self._session_add(accepted=1)
         # until BeamNG.Earth's planner answers: ~30 km/h along streets, plus a little
@@ -406,7 +410,7 @@ class Rides:
         if self.state == "offered":
             self.note("warn", f"Declined {self.req['name']}")
             self.state, self.req = "online", None
-            self.next_req_at = time.time() + random.uniform(*REQUEST_EVERY)
+            self.next_req_at = gclock() + random.uniform(*REQUEST_EVERY)
 
     def cancel(self):
         if self.req and self.state in ("to_pickup", "boarding", "on_trip"):
@@ -420,7 +424,7 @@ class Rides:
             self._save()
             self._clear_game()
             self.state, self.req = "online", None
-            self.next_req_at = time.time() + random.uniform(*REQUEST_EVERY)
+            self.next_req_at = gclock() + random.uniform(*REQUEST_EVERY)
 
     # ---- horror mode ----
     def set_horror(self, on):
@@ -447,6 +451,9 @@ class Rides:
             else:
                 self.send([{"cmd": "notify", "text": EVAC_NARRATOR[new], "secs": 4}])
             self._fairy(f"level{new}", force=new >= 3)
+        if hz.take_scared():
+            self._fairy("scared", force=True)
+            self.send([{"cmd": "notify", "text": "It backed off.", "secs": 3}])
         if hz.take_caught():
             self._caught()
 
@@ -471,7 +478,7 @@ class Rides:
             self._seated(False)
             self._clear_game()
             self.state, self.req = "online", None
-            self.next_req_at = time.time() + random.uniform(*REQUEST_EVERY) + 20
+            self.next_req_at = gclock() + random.uniform(*REQUEST_EVERY) + 20
         else:
             self.send([{"cmd": "notify", "text": "It touched the car. Keep moving.", "secs": 4}])
 
@@ -510,8 +517,8 @@ class Rides:
         if not dests:   # far places not in yet: a shorter ride from what is round here
             dests = [p for p in self.places if dist_m(pp, (p["lat"], p["lon"])) > 800 and p.get("id") != pick.get("id")]
         if not dests:
-            if time.time() - self._fail_noted > 60:
-                self._fail_noted = time.time()
+            if gclock() - self._fail_noted > 60:
+                self._fail_noted = gclock()
                 self.note("warn", f"No destinations yet ({len(self.places)} places near, {len(self.far)} far): still looking")
             return False
         dest = random.choice(dests)
@@ -526,8 +533,11 @@ class Rides:
                 mood = dict(mood, medical=True, note="Medical emergency: get them to the hospital")
         if hz:                                   # a shelter: far from it, a real drive away from the pickup
             safe = [p for p in pool if hz.far_from(p, 1100) and 800 < dist_m(pp, (p["lat"], p["lon"])) < 7000]
-            if safe:
-                dest, kind = random.choice(safe), "evacuation"
+            random.shuffle(safe)
+            # the drive must lead away from it, not toward it: the first shelter whose road stays well clear of it
+            away = next((p for p in safe[:12] if hz.route_clear(pp, (p["lat"], p["lon"]))), None)
+            if away or safe:
+                dest, kind = away or safe[0], "evacuation"
             mood = {"note": "Evacuee: it is out there, get them to safety", "hurry": True, "evacuee": True, "tip": 1.4}
         km = dist_m(pp, (dest["lat"], dest["lon"])) * 1.3 / 1000
         mins = km / 32 * 60 + 2                  # ~32 km/h in town, plus lights
@@ -562,7 +572,7 @@ class Rides:
                     "km": round(km, 1), "mins": round(mins), "fare": round(fare, 2), "surge": surge,
                     "surge_why": surge_why, "kind": kind,
                     "change_at": random.uniform(0.3, 0.6) if random.random() < CHANGE_CHANCE and not mood.get("emergency") else None,
-                    "pickup_m": round(dist_m(me, pp)), "mood": mood, "offered_at": time.time(),
+                    "pickup_m": round(dist_m(me, pp)), "mood": mood, "offered_at": gclock(),
                     "jolts": 0, "crash": 0, "speeding_s": 0.0,
                     "board_left": random.uniform(*BOARD_S) + mood.get("board", 0) + 3 * (len(party) - 1)}
         if mood.get("evacuee"):
@@ -606,7 +616,7 @@ class Rides:
         if r["await_route"] == "trip_change" and self.state == "on_trip":
             if pts:
                 r["drop_spot"] = self._road_end(pts, (r["dest"]["lat"], r["dest"]["lon"]))
-            r["trip_est"] = (time.time() - r["start_at"]) + expect
+            r["trip_est"] = (gclock() - r["start_at"]) + expect
             r["await_route"] = None
             return
         if r["await_route"] == "pickup" and self.state == "to_pickup":
@@ -618,15 +628,24 @@ class Rides:
     # ---- the driving loop (10 Hz) ----
     def update(self, m):
         self.pose = m
+        real = time.time()
+        if m.get("paused"):                      # the game is paused: Rides' own clock stands still too
+            if self._paused_at:
+                PAUSED[0] += real - self._paused_at
+            self._paused_at = real
+        else:
+            self._paused_at = 0.0
         if self.horror and self.horror.on:
             self.horror.update(m)
             self._horror_events()
-        if getattr(self, "_standee_off_at", 0) and time.time() > self._standee_off_at and self.state in ("online", "offline"):
+        if m.get("paused"):                      # the game is paused: nothing moves on
+            return
+        if getattr(self, "_standee_off_at", 0) and gclock() > self._standee_off_at and self.state in ("online", "offline"):
             self._standee_off_at = 0
             self._standee()
         if self.state == "offline":
             return
-        now = time.time()
+        now = gclock()
         me = (m["lat"], m["lon"])
         speed = m.get("speed", 0)
         # keep a pool of nearby places, refreshed as the driver moves
@@ -671,8 +690,13 @@ class Rides:
                     self._standee()
                     self._seated(True)
                     mood = self.req["mood"]
-                    self.say(random.choice(["Hi! Thanks for picking me up.", "Hey there!", "Hello! Nice car.",
-                                            "Hi, thanks for coming!"]) +
+                    said, liked = (None, 0.0) if mood.get("evacuee") else taste.remark(
+                        self.req["name"], self.car, (self.pose or {}).get("dmg") or 0)
+                    self.req["car_score"] = liked
+                    greet = (random.choice(["Hi! Thanks for picking me up.", "Hey there!", "Hi, thanks for coming!"]) + " " + said
+                             if said else random.choice(["Hi! Thanks for picking me up.", "Hey there!", "Hello! Nice car.",
+                                                         "Hi, thanks for coming!"]))
+                    self.say(greet +
                              (" Please hurry, get us away from here, it's coming!" if mood.get("evacuee") else
                               " It's an emergency, please go as fast as you can!" if mood.get("emergency") else
                               " I'm late, but go easy on the bumps, this box is fragile!" if mood.get("hurry") and mood.get("fragile") else
@@ -758,7 +782,7 @@ class Rides:
         r["km"] = round(r["km"] + after - before, 1)
         r["dest"] = {k: new[k] for k in ("name", "lat", "lon")} | {"cat": pretty_cat(new.get("category"))}
         r["drop_spot"] = None
-        r["trip_est"] = (time.time() - r["start_at"]) + after * 1000 / 8.0 + 30
+        r["trip_est"] = (gclock() - r["start_at"]) + after * 1000 / 8.0 + 30
         r["await_route"] = "trip_change"
         self.say(random.choice([f"Actually, could you take me to {new['name']} instead?",
                                 f"Change of plans! {new['name']}, please.",
@@ -778,7 +802,7 @@ class Rides:
     def _finish(self):
         r = self.req
         self._today()
-        trip_s = time.time() - r["start_at"]
+        trip_s = gclock() - r["start_at"]
         pickup_s = r.get("pickup_s", 0)
         mood = r["mood"]
         sub = {
@@ -823,11 +847,15 @@ class Rides:
         elif stars == 5:
             comment = random.choice(["Great ride, thanks!", "Smooth and quick. Perfect.", "Best driver this week!",
                                      "Got here in no time, thank you!"])
+            bye = taste.goodbye(r["name"], self.car, r.get("car_score", 0))
+            if bye:
+                comment += " " + bye
         else:
             comment = comments[worst][0 if sub[worst] <= 2 else 1]
         tip = 0.0
         if stars == 5:
-            tip = round(r["fare"] * random.uniform(0.10, 0.22) * mood.get("tip", 1.0), 2)
+            like = max(-0.15, min(0.3, 0.12 * (r.get("car_score") or 0)))      # a car they like tips a little better
+            tip = round(r["fare"] * random.uniform(0.10, 0.22) * mood.get("tip", 1.0) * (1 + like), 2)
             if mood.get("emergency") and sub["trip"] == 5:
                 tip = round(r["fare"] * random.uniform(0.35, 0.5), 2)      # grateful
             elif mood.get("hurry") and sub["trip"] == 5:
@@ -865,10 +893,10 @@ class Rides:
             lo = self.pose["lon"] + 3.0 * math.sin(hd) / (111320 * math.cos(math.radians(self.pose["lat"])))
             self._seated(False)
             self._standee(la, lo, r.get("avatar"), self.pose.get("heading") or 0)
-            self._standee_off_at = time.time() + 12
+            self._standee_off_at = gclock() + 12
         self._clear_game()
         self.state, self.req = "online", None
-        self.next_req_at = time.time() + random.uniform(*REQUEST_EVERY)
+        self.next_req_at = gclock() + random.uniform(*REQUEST_EVERY)
 
     # ---- for the tablet ----
     def view(self):
@@ -885,13 +913,13 @@ class Rides:
             cur["party"] = [w["avatar"] for w in r.get("party", []) if w.get("avatar")]
             cur["note"] = r["mood"].get("note")
             cur["evacuee"] = bool(r["mood"].get("evacuee"))
-            cur["left_s"] = max(0, round(OFFER_S - (time.time() - r["offered_at"]))) if self.state == "offered" else None
+            cur["left_s"] = max(0, round(OFFER_S - (gclock() - r["offered_at"]))) if self.state == "offered" else None
             cur["dist"] = round(dist_m(me, (target["lat"], target["lon"]))) if me else None
             cur["jolts"], cur["crash"] = r["jolts"], r["crash"]
             if self.state in ("to_pickup", "boarding"):
-                cur["timer"] = round(time.time() - r["accepted_at"]); cur["expect"] = round(r.get("pickup_est", 0))
+                cur["timer"] = round(gclock() - r["accepted_at"]); cur["expect"] = round(r.get("pickup_est", 0))
             elif self.state == "on_trip":
-                cur["timer"] = round(time.time() - r["start_at"]); cur["expect"] = round(r.get("trip_est", 0))
+                cur["timer"] = round(gclock() - r["start_at"]); cur["expect"] = round(r.get("trip_est", 0))
         rt = self.stats["ratings"]
         h = self.stats.get("history", [])
         done = [x for x in h if not x.get("cancelled")]
@@ -903,7 +931,7 @@ class Rides:
             "cancelled": sum(1 for x in h if x.get("cancelled"))}
         ss = self.session
         live = ss and {"mins": round((time.time() - ss["start"]) / 60), "earned": ss["earned"], "trips": ss["trips"]}
-        return {"horror": self.horror.view() if self.horror else {"on": False},
+        return {"horror": self.horror.view() if self.horror else {"on": False}, "car": self.car or None,
                 "state": self.state, "req": cur, "last": self.last, "events": self.events[-8:], "me": me,
                 "session": live, "summary": self.summary,
                 "riders": [x["avatar"] for x in self.custom],
