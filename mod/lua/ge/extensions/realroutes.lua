@@ -5,7 +5,7 @@
 -- Needs BeamNG.Earth (its modding API gives real coordinates). The bus displays work on the stock city bus.
 local M = {}
 
-local MOD_VERSION = 12              -- the helper (freight.py MOD_REQUIRED) warns when the game runs an older copy of this file
+local MOD_VERSION = 16              -- the helper (freight.py MOD_REQUIRED) warns when the game runs an older copy of this file
 
 local socket = require("socket")
 local udp
@@ -1694,6 +1694,32 @@ local function carInfo()
     local cfg = d and d.config
     if cfg then
       info.skin = type(cfg.skin) == "string" and cfg.skin or nil
+      -- a livery is the part in the "paint_design" slot (an id such as lansdale_skin_itashamiku)
+      local pd = cfg.parts and cfg.parts.paint_design
+      local ap = d.vdata and d.vdata.activeParts
+      if (type(pd) ~= "string" or pd == "") and ap then
+        for id, part in pairs(ap) do
+          if type(part) == "table" and part.slotType == "paint_design" then pd = id break end
+        end
+      end
+      if (type(pd) ~= "string" or pd == "") and d.chosenParts then pd = d.chosenParts.paint_design end
+      if (type(pd) ~= "string" or pd == "") and ap then            -- last resort: a loaded part whose id says it is a skin
+        for id in pairs(ap) do
+          if type(id) == "string" and id:find("_skin_") and not id:find("glass") and not id:find("interior") then pd = id break end
+        end
+      end
+      local n = 0
+      if ap then for _ in pairs(ap) do n = n + 1 end end
+      info.dbg = {parts = cfg.parts ~= nil, active = n, chosen = d.chosenParts ~= nil, pd = pd}
+      if type(pd) == "string" and pd ~= "" then
+        local shown
+        pcall(function()
+          local part = ap and ap[pd]
+          shown = part and part.information and part.information.name
+        end)
+        info.skin = type(shown) == "string" and shown ~= "" and shown or pd
+      end
+      info.cfg = type(cfg.partConfigFilename) == "string" and cfg.partConfigFilename:match("([^/]+)%.pc$") or nil
       local p = cfg.paints and cfg.paints[1]
       local c = p and (p.baseColor or p.color)
       if c then info.rgb = {c[1], c[2], c[3]} end

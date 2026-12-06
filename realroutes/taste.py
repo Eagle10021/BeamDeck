@@ -7,6 +7,10 @@ earns a slightly bigger tip.
 import colorsys
 import random
 
+# models and configuration words that mark a supercar or a sports car (lower case, matched inside the model, name and configuration)
+SUPER = ("bolide", "scintilla", "supercar", "hypercar")
+SPORTY = ("sbr", "vivace", "bastion", "barstow", "burnside", "wendover", "sunburst_sport", " gt", "_gt", "turbo", "sport", "coupe",
+          "rally", "race", "drift", "muscle", "roadster", "cabrio", "miramar")
 FAMILIES = ["red", "orange", "yellow", "green", "blue", "purple", "pink", "black", "white", "grey", "brown"]
 
 
@@ -47,10 +51,17 @@ def livery_name(skin):
     """A skin id as words, or None for the plain factory paint."""
     if not skin or not isinstance(skin, str):
         return None
-    s = skin.strip().lower()
+    s = skin.strip().rsplit("/", 1)[-1]                # a part path such as /paint_design/lansdale_skin_itashamiku
+    if "_skin_" in s.lower():                         # a part id such as lansdale_skin_itashamiku
+        s = s.lower().split("_skin_", 1)[1]
+    s = s.lower()
     if s in ("", "base", "default", "none", "nil", "factory"):
         return None
-    return s.replace("_", " ").replace("-", " ").title()
+    s = s.replace("_", " ").replace("-", " ")
+    for word in ("itasha", "anime"):                   # run-together ids: itashamiku -> itasha miku
+        if s.startswith(word) and len(s) > len(word) and s[len(word)] != " ":
+            s = word + " " + s[len(word):]
+    return s.title()
 
 
 def taste(name):
@@ -77,6 +88,8 @@ def remark(name, car, dmg=0.0, rng=random):
     options, score = [], 0.0
     if dmg and dmg > 0.25:
         options.append(("Uh, is the car supposed to look like that?", -0.3))
+    if liv and "miku" in liv.lower():
+        options += [("Wait, is that Hatsune Miku on your car? That's so cool!", 1.0), ("Miku! You have great taste.", 1.0)]
     if liv:
         if t["livery"] == "loves":
             options += [(f"That paint job is amazing! Is that the {liv}?", 1.0), ("Wow, the livery is something else.", 1.0)]
@@ -93,6 +106,19 @@ def remark(name, car, dmg=0.0, rng=random):
             options.append((f"Nice {col} paint, very clean.", 0.3))
     if nm and (t["model_fan"] or not options):
         options += [(f"Is this {_a(nm)} {nm}? I've always wanted to ride in one.", 0.6), (f"{_a(nm).title()} {nm}! My uncle had one.", 0.4)]
+    kind = ((car.get("model") or "") + " " + (nm or "") + " " + (car.get("type") or "") + " " + (car.get("cfg") or "")).lower()
+    if "school" in kind:
+        options += [("Wait, a school bus? I haven't been on one of these since I was ten.", 1.0),
+                    ("Can I sit at the back? That's where the cool kids sat.", 1.0)]
+    elif any(w in kind for w in SUPER):
+        options += [("Whoa, is this a supercar? Please don't scare me too much.", 1.0),
+                    ("This thing looks like it costs more than my house.", 1.0)]
+    elif any(w in kind for w in SPORTY):
+        options += [("Oh, a sports car! This is going to be fun.", 1.0), ("Nice, this thing looks quick.", 1.0)]
+    elif "bus" in kind:
+        options += [("A whole bus just for me? Fancy.", 0.8), ("Is this a real bus? Do I need a ticket?", 0.5)]
+    elif any(w in kind for w in ("truck", "pickup", "van", "semi", "tractor")):
+        options += [("Oh, we're going in the big one. I like it.", 0.8), ("Nice and high up. I can see everything from here.", 0.8)]
     if not options:
         return None, 0.0
     # the livery and favourite colour remarks win when they exist
