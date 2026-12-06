@@ -23,7 +23,7 @@ DIST = HERE / "dist"
 APPDIR = WORK / "BeamDeck.AppDir"
 CACHE = HERE / "downloads"
 PYTHON = "3.12"
-PACKAGES = ["piper-tts", "mediapipe"]            # mediapipe brings OpenCV
+PACKAGES = ["piper-tts", "kokoro-onnx", "mediapipe"]   # mediapipe brings OpenCV; kokoro-onnx is Fairy's voice (horror mode)
 
 FFMPEG = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/"
 FFMPEG_NAME = "ffmpeg-master-latest-linux64-gpl-shared.tar.xz"   # shared: ffmpeg and ffprobe use one set of libraries

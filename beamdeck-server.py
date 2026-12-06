@@ -215,6 +215,40 @@ def fetch_voice():
             return
 
 
+# Fairy's voice in horror mode: Kokoro (offline, about 350 MB, downloaded once). Without it Piper speaks her lines.
+KOKORO_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
+KOKORO_FILES = {"voices-v1.0.bin": "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d",
+                "kokoro-v1.0.onnx": "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5"}
+# her two voices (Kokoro voices mixed): name -> [(voice, weight)]; the setting is "fairyVoice"
+FAIRY_BLENDS = {"emma": [["af_nicole", 0.5], ["bf_emma", 0.5]], "heart": [["af_nicole", 0.4], ["af_heart", 0.6]]}
+FAIRY_SPEED = 0.95
+
+
+def fetch_kokoro():
+    vdir = os.path.join(DATA_DIR, "voices")
+    os.makedirs(vdir, exist_ok=True)
+    for name, digest in KOKORO_FILES.items():
+        out = os.path.join(vdir, name)
+        if os.path.exists(out):
+            continue
+        try:
+            h = hashlib.sha256()
+            with urllib.request.urlopen(KOKORO_URL + name, timeout=60) as r, open(out + ".part", "wb") as f:
+                while chunk := r.read(1 << 20):
+                    h.update(chunk)
+                    f.write(chunk)
+            if h.hexdigest() != digest:
+                raise OSError("checksum mismatch")
+            os.replace(out + ".part", out)
+        except OSError as e:
+            print("Fairy's voice couldn't be downloaded (Piper speaks for her instead):", e, flush=True)
+            try:
+                os.remove(out + ".part")
+            except OSError:
+                pass
+            return
+
+
 def update_ytdlp():
     """YouTube changes often, and an old yt-dlp stops working: the bundled copy updates itself every few days."""
     stamp = os.path.join(DATA_DIR, "yt-dlp-checked")
@@ -239,6 +273,8 @@ def packaged_setup():
     update_ytdlp()
     if importlib.util.find_spec("piper"):
         fetch_voice()
+    if importlib.util.find_spec("kokoro_onnx"):
+        fetch_kokoro()
     while not USERFOLDER:
         time.sleep(30)
         found = find_beamng_userfolder()
@@ -2312,6 +2348,7 @@ def routes_start():
                                           agency=config.get("routes_agency") or "octranspo")
         ROUTES.rides.on_people = routes_standees     # new or changed riders' pictures: into the game straight away
         ROUTES.on_say = routes_say                   # announcements spoken here, through the car's sound
+        ROUTES.on_horror = routes_horror             # horror mode: the radio's static follows the entity
         ROUTES.pc_voice = lambda: tts_available() and bool(windows)
         ROUTES.open_head_host = open_head_host       # head tracking with this computer's camera, from any screen
         ROUTES.close_head_host = close_head_host
@@ -2369,20 +2406,23 @@ def tts_proc():
         return p
 
 
-def tts_read(p):
+def tts_read(p, store=None):
+    store = store or TTS
     for line in p.stdout:
         try:
             r = json.loads(line)
         except ValueError:
             continue
         if r.get("ready"):
-            TTS["ready"] = True
+            store["ready"] = True
             continue
-        item = TTS["items"].get(r.get("id"))
+        item = store["items"].get(r.get("id"))
         if not item:
             continue
         if not r.get("ok"):
             print("Real Routes speech failed:", r.get("error"), flush=True)
+            if store is FAIRY and item.get("fallback"):
+                item["fallback"]()                      # her voice failed: Piper says it
             continue
         w = windows[-1] if windows else None              # the active window plays it
         if w:
@@ -2393,14 +2433,159 @@ def tts_read(p):
                                    "url": f"/say/{item['id']}.wav"}))
             except Exception:
                 pass
-    TTS["ready"] = False
+    store["ready"] = False
+
+
+FAIRY = {"proc": None, "ready": False, "failed": False, "items": {}, "lock": threading.Lock(), "checked": None}
+
+
+def fairy_files():
+    vdir = os.path.join(DATA_DIR, "voices")
+    return os.path.join(vdir, "kokoro-v1.0.onnx"), os.path.join(vdir, "voices-v1.0.bin")
+
+
+def fairy_available():
+    if FAIRY["failed"]:
+        return False
+    model, voices = fairy_files()
+    if not (os.path.exists(model) and os.path.exists(voices)):
+        return False
+    if FAIRY["checked"] is None:             # is Kokoro installed in the speech Python?
+        if PACKAGED:
+            FAIRY["checked"] = importlib.util.find_spec("kokoro_onnx") is not None
+        else:
+            py, _ = piper_paths()
+            try:
+                FAIRY["checked"] = subprocess.run([py, "-c", "import kokoro_onnx"], capture_output=True, timeout=60).returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                FAIRY["checked"] = False
+    return bool(FAIRY["checked"])
+
+
+def fairy_proc():
+    with FAIRY["lock"]:
+        p = FAIRY["proc"]
+        if p and p.poll() is None:
+            return p
+        py, _ = piper_paths()
+        model, voices = fairy_files()
+        os.makedirs(SAY_DIR, exist_ok=True)
+        try:
+            p = subprocess.Popen(script_command(os.path.join(HERE, "realroutes", "fairy_worker.py"), model, voices, python=py),
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                                 encoding="utf-8", bufsize=1,
+                                 **({"creationflags": 0x08000000} if WINDOWS else {}))
+        except OSError as e:
+            print("Fairy's voice is off:", e, flush=True)
+            FAIRY["failed"] = True
+            return None
+        FAIRY["proc"] = p
+        threading.Thread(target=tts_read, args=(p, FAIRY), daemon=True).start()
+        return p
+
+
+def routes_horror(v):
+    """Horror mode's entity level, for every window: the radio's static follows it."""
+    msg = json.dumps({"type": "horror", "on": bool(v.get("on")), "level": int(v.get("level") or 0)})
+    for w in list(windows):
+        try:
+            w.send(msg)
+        except Exception:
+            pass
+
+
+# ---------------------------------------------------------------- Radio: internet stations through the car
+# Stations come from radio-browser.info (a free community directory). Most streams have no CORS headers and some are
+# plain http, so the window plays them through this server: /radio/stream?u=<station url>.
+RADIO_API = ["https://de1.api.radio-browser.info", "https://nl1.api.radio-browser.info", "https://at1.api.radio-browser.info"]
+RADIO_UA = "BeamDeck-radio/1.0"
+
+
+def radio_search(q):
+    params = {"hidebroken": "true", "order": "votes", "reverse": "true", "limit": "40"}
+    if q.get("q"):
+        params["name"] = q["q"][:60]
+    if q.get("state"):
+        params["state"] = q["state"][:40]
+    if q.get("cc"):
+        params["countrycode"] = q["cc"][:2].upper()
+    if q.get("tag"):
+        params["tag"] = q["tag"][:40]
+    last = None
+    for base in RADIO_API:
+        try:
+            r = urllib.request.urlopen(urllib.request.Request(base + "/json/stations/search?" + urllib.parse.urlencode(params),
+                                                              headers={"User-Agent": RADIO_UA}), timeout=8)
+            rows = json.loads(r.read())
+            out, seen = [], set()
+            for x in rows:
+                url = x.get("url_resolved") or x.get("url")
+                name = (x.get("name") or "").strip()
+                if not url or not name or name.lower() in seen:
+                    continue
+                seen.add(name.lower())
+                out.append({"name": name, "url": url, "codec": x.get("codec"), "bitrate": x.get("bitrate"),
+                            "state": x.get("state"), "country": x.get("countrycode"), "tags": (x.get("tags") or "")[:60],
+                            "favicon": x.get("favicon") or ""})
+            return {"stations": out}
+        except (OSError, ValueError) as e:
+            last = e
+    return {"stations": [], "error": f"Couldn't reach the station directory ({last})"}
+
+
+def public_url(url):
+    """http(s) to a public address only: the radio proxy must never reach into the home network or this computer."""
+    u = urllib.parse.urlsplit(url)
+    if u.scheme not in ("http", "https") or not u.hostname:
+        return False
+    try:
+        infos = socket.getaddrinfo(u.hostname, u.port or (443 if u.scheme == "https" else 80), proto=socket.IPPROTO_TCP)
+    except OSError:
+        return False
+    return bool(infos) and all(ipaddress.ip_address(i[4][0]).is_global for i in infos)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+
+
+def radio_open(url):
+    """Open a station, following up to 4 redirects by hand so each hop is checked."""
+    opener = urllib.request.build_opener(_NoRedirect)
+    for _ in range(5):
+        if not public_url(url):
+            raise OSError("that address isn't allowed")
+        try:
+            return opener.open(urllib.request.Request(url, headers={"User-Agent": RADIO_UA, "Icy-MetaData": "0"}), timeout=12)
+        except urllib.error.HTTPError as e:
+            if e.code in (301, 302, 303, 307, 308) and e.headers.get("Location"):
+                url = urllib.parse.urljoin(url, e.headers["Location"])
+                continue
+            raise
+    raise OSError("too many redirects")
 
 
 def routes_say(item):
     """The Real Routes helper has something to say and BeamDeck is where speech goes: make the clip."""
+    if item.get("kind") == "fairy" and fairy_available():
+        fp = fairy_proc()
+        if fp:
+            item = dict(item, fallback=lambda: routes_say(dict(item, kind="fairy-piper")))
+            FAIRY["items"][item["id"]] = item
+            try:
+                fp.stdin.write(json.dumps({"id": item["id"], "text": item.get("say") or item["text"],
+                                           "blend": FAIRY_BLENDS.get(item.get("fairy_voice"), FAIRY_BLENDS["emma"]),
+                                           "speed": FAIRY_SPEED, "out": os.path.join(SAY_DIR, f"{item['id']}.wav")}) + "\n")
+                fp.stdin.flush()
+                return
+            except OSError as e:
+                print("Fairy's voice failed:", e, flush=True)
     p = tts_proc()
     if not p:
         return
+    if item.get("kind") == "fairy-piper":
+        item = dict(item, kind="fairy")
     TTS["items"][item["id"]] = item
     for old in [k for k in TTS["items"] if k <= item["id"] - 20]:       # keep the last few clips only
         TTS["items"].pop(old, None)
@@ -2584,6 +2769,28 @@ class H(BaseHTTPRequestHandler):
             return self.routes("GET", u, q, {})
         if u.path == "/audio/outputs":                # Settings > Sound output
             return self.json(list_outputs())
+        if u.path == "/radio/search":
+            return self.json(radio_search(q))
+        if u.path == "/radio/stream":
+            try:
+                up = radio_open(q.get("u", ""))
+            except (OSError, ValueError) as e:
+                return self.json({"error": str(e)}, 502)
+            self.send_response(200)
+            self.send_header("Content-Type", up.headers.get("Content-Type") or "audio/mpeg")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            try:
+                while True:
+                    chunk = up.read(8192)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+            except (OSError, ValueError):
+                pass
+            finally:
+                up.close()
+            return
         m = re.fullmatch(r"/say/(\d+)\.wav", u.path)          # a Real Routes announcement for the window to play
         if m:
             f = os.path.join(SAY_DIR, m.group(1) + ".wav")

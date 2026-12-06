@@ -111,6 +111,9 @@ class NavScreen(ctx: CarContext, private val renderer: MapRenderer) : Screen(ctx
         val route = HelperClient.route
         renderer.setRoute(route?.points ?: emptyList())
         renderer.setPins(pins())
+        val hz = rides()?.optJSONObject("horror")
+        renderer.setEntity(if (hz != null && hz.optBoolean("show") && hz.has("lat") && !hz.isNull("lat"))
+            Triple(hz.optDouble("lat"), hz.optDouble("lon"), hz.optInt("level")) else null)
         val want = route != null && route.points.size >= 2
         if (want != navigating) {
             navigating = want

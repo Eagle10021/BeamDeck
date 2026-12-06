@@ -70,6 +70,7 @@ class MapRenderer(private val ctx: CarContext) : SurfaceCallback {
     private var pendingRoute: List<DoubleArray> = emptyList()
     private var pendingPins: List<Pin> = emptyList()
 
+    private var pendingEntity: Triple<Double, Double, Int>? = null
     data class Pin(val lat: Double, val lon: Double, val color: String)
 
     /** An emergency ride in progress: the map goes into emergency mode (red route, siren light, banner). */
@@ -201,7 +202,17 @@ class MapRenderer(private val ctx: CarContext) : SurfaceCallback {
             PropertyFactory.circleColor(Expression.toColor(Expression.get("color"))), PropertyFactory.circleRadius(10f),
             PropertyFactory.circleStrokeColor("#ffffff"), PropertyFactory.circleStrokeWidth(3f),
             PropertyFactory.circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP)))
-        setRoute(pendingRoute); setPins(pendingPins)
+        // horror mode: the entity, a dark core in a red halo that grows as it closes in
+        st.addSource(GeoJsonSource("entity"))
+        st.addLayer(CircleLayer("entity-halo", "entity").withProperties(
+            PropertyFactory.circleColor("#ff1030"), PropertyFactory.circleOpacity(0.28f),
+            PropertyFactory.circleRadius(Expression.get("halo")), PropertyFactory.circleBlur(0.6f),
+            PropertyFactory.circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP)))
+        st.addLayer(CircleLayer("entity", "entity").withProperties(
+            PropertyFactory.circleColor("#0a0306"), PropertyFactory.circleRadius(11f),
+            PropertyFactory.circleStrokeColor("#ff1030"), PropertyFactory.circleStrokeWidth(3f),
+            PropertyFactory.circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP)))
+        setRoute(pendingRoute); setPins(pendingPins); setEntity(pendingEntity)
         routeColor()
     }
 
@@ -393,6 +404,14 @@ class MapRenderer(private val ctx: CarContext) : SurfaceCallback {
         val src = style?.getSourceAs<GeoJsonSource>("route") ?: return
         if (points.size < 2) src.setGeoJson(FeatureCollection.fromFeatures(emptyList<Feature>()))
         else src.setGeoJson(Feature.fromGeometry(LineString.fromLngLats(points.map { Point.fromLngLat(it[1], it[0]) })))
+    }
+
+    /** The horror entity (lat, lon, level 1-3) or null: drawn only while the helper says it is near. */
+    fun setEntity(e: Triple<Double, Double, Int>?) {
+        pendingEntity = e
+        val src = style?.getSourceAs<GeoJsonSource>("entity") ?: return
+        if (e == null) src.setGeoJson(FeatureCollection.fromFeatures(emptyList<Feature>()))
+        else src.setGeoJson(Feature.fromGeometry(Point.fromLngLat(e.second, e.first)).also { it.addNumberProperty("halo", 18f + e.third * 12f) })
     }
 
     fun setPins(pins: List<Pin>) {

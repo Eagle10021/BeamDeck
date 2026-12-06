@@ -36,11 +36,12 @@ def beamdeck_relay_hint():
 
 # shared console settings (see Helper.set_prefs)
 PREF_DEFAULTS = {"v": 0, "mode": "bus", "speechOn": True, "speechVol": 0.9, "speechRate": 0.85, "speakOn": "auto", "sayStops": True,
-                 "sayRiders": True, "sayNav": True, "voice": 0, "mapView": "chase", "mapStyle": "dark",
+                 "sayRiders": True, "sayNav": True, "sayFairy": True, "fairyVoice": "emma", "voice": 0, "mapView": "chase", "mapStyle": "dark",
                  "mpOn": False, "mpHub": "", "mpName": "", "clock": "12"}      # freight multiplayer: on/off, the hub's address, the driver name
 # Piper's en_US-libritts_r-medium has 904 speakers; these are the announcer voices offered in the settings
 N_SPEAKERS = 904
 VOICES = [92, 7, 136, 245, 351, 467, 580, 713]
+FAIRY_VOICE = 351                      # Fairy's own speaker in the Piper model (horror mode whispers)
 
 
 def spoken(t):
@@ -549,7 +550,7 @@ class Helper:
         import sys
         if HERE not in sys.path:
             sys.path.insert(0, HERE)
-        import rides, people, nav, freight, freight_mp
+        import rides, people, nav, freight, freight_mp, horror
         self.people = people
         self.nav = nav.Nav()                                # turn-by-turn on the planned GPS route, for every client
         self._nav_t = 0
@@ -578,6 +579,9 @@ class Helper:
         self.career = {"active": False, "main": None, "second": None, "world": None, "slip": None, "jobs": []}
         self.freight.earn = self.career_earn
         self.rides.earn = self.career_earn
+        self.rides.horror = horror.Horror(self.send, note=self.rides.note)     # off until the driver turns it on
+        self.on_horror = None                    # BeamDeck sets it: the radio's static follows how close it is
+        self.rides.horror.on_change = lambda on, level: self.on_horror and self.on_horror({"on": on, "level": level})
         self.mp = freight_mp.MP(self.freight, lambda: self.prefs, data_root, relay_hint=beamdeck_relay_hint)   # shared jobs and convoys
         self.freight.mp = self.mp
         self.freight.lock = self.lock                       # hub calls run outside it, a convoy job's start inside
@@ -601,8 +605,11 @@ class Helper:
         It goes to whichever device speaks (speech_to); the others only show it."""
         self._pa_id += 1
         p = self.prefs
-        on = p["speechOn"] and (p["sayRiders"] if kind == "rider" else p["sayNav"] if kind == "nav" else p["sayStops"])
+        on = p["speechOn"] and (p["sayRiders"] if kind == "rider" else p["sayNav"] if kind == "nav" else
+                                p.get("sayFairy", True) if kind == "fairy" else p["sayStops"])
         voice = VOICES[p["voice"] % len(VOICES)]
+        if kind == "fairy":
+            voice = FAIRY_VOICE
         if kind == "rider":                                 # each rider keeps one of the model's other voices
             h = 0
             for ch in str(who or ""):
@@ -612,7 +619,10 @@ class Helper:
                 voice = (voice + 1) % N_SPEAKERS
         item = {"id": self._pa_id, "t": round(time.time(), 1), "text": text, "say": spoken(text), "kind": kind,
                 "who": who, "voice": voice, "ding": kind in ("stop", "route"), "quiet": not on, "to": self.speech_to(),
-                "rate": p["speechRate"]}
+                "rate": p["speechRate"] * (0.86 if kind == "fairy" else 1.0)}
+        if kind == "fairy":
+            item["fairy_voice"] = p.get("fairyVoice", "emma")
+            item["to"] = "beamdeck"                          # she is in the driver's headphones, never the tablet or the phone
         self.pa = (self.pa + [item])[-8:]
         if on and item["to"] == "beamdeck" and self.on_say:
             try:
@@ -658,6 +668,8 @@ class Helper:
                 v = v.strip()[:60]
             if k in PREF_DEFAULTS and k != "v" and type(v) is type(PREF_DEFAULTS[k]) and v != self.prefs.get(k):
                 if k == "speakOn" and v not in ("auto", "beamdeck", "aa", "tablet"):
+                    continue
+                if k == "fairyVoice" and v not in ("emma", "heart"):
                     continue
                 if k == "clock" and v not in ("12", "24", "auto"):
                     continue
@@ -1279,6 +1291,10 @@ class Helper:
                         self.rides.go_online(True)
                     elif act == "offline":
                         self.rides.go_online(False)
+                    elif act == "horror":
+                        if self.shift_running() or self.freight.active():
+                            return js({"ok": False, "error": "Horror mode belongs to Rides: end the shift or job first"})
+                        self.rides.set_horror(bool(body.get("on")))
                     elif act in ("accept", "decline", "cancel", "dismiss"):
                         getattr(self.rides, act)()
                     elif act == "preview" and body.get("avatar"):

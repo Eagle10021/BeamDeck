@@ -62,6 +62,12 @@ if ! "$piper/bin/python" -c "import piper" 2>/dev/null; then
     "$piper/bin/python" -c "import piper" 2>/dev/null ||
         echo "Piper couldn't be installed (needs Python 3.9-3.13 or uv): Real Routes speaks on the phone or tablet instead."
 fi
+# Fairy's voice in horror mode: Kokoro, in the same Python environment (the model downloads on first use). Without it
+# Piper speaks her lines.
+if "$piper/bin/python" -c "import piper" 2>/dev/null && ! "$piper/bin/python" -c "import kokoro_onnx" 2>/dev/null; then
+    if command -v uv >/dev/null 2>&1; then VIRTUAL_ENV="$piper" uv pip install -q kokoro-onnx || true
+    else "$piper/bin/pip" install -q kokoro-onnx || true; fi
+fi
 # head tracking with this computer's camera from any screen: a native tracker (realroutes/headtrack.py) in its own
 # Python environment with MediaPipe and OpenCV (same Python versions as Piper)
 ht="$data/beamdeck/headtrack"

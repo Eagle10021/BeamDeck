@@ -5,7 +5,7 @@
 -- Needs BeamNG.Earth (its modding API gives real coordinates). The bus displays work on the stock city bus.
 local M = {}
 
-local MOD_VERSION = 8              -- the helper (freight.py MOD_REQUIRED) warns when the game runs an older copy of this file
+local MOD_VERSION = 9              -- the helper (freight.py MOD_REQUIRED) warns when the game runs an older copy of this file
 
 local socket = require("socket")
 local udp
@@ -1533,6 +1533,53 @@ end
 
 -- ---- commands from the helper ----
 local handlers = {}
+
+-- ---- horror mode: the entity as a pair of dim red eyes out in the dark, where the helper says it is ----
+local hz = {on = false, level = 0, dist = nil, bearing = nil, eyes = {}, pos = nil}
+local EYE_SEE_M = 300                                    -- farther than this nothing is drawn
+local function hzClear()
+  for _, o in ipairs(hz.eyes) do pcall(function() o:delete() end) end
+  hz.eyes, hz.pos = {}, nil
+end
+local function hzMakeEyes()
+  for i = 1, 2 do
+    local o = createObject("PointLight")
+    o:setField("color", 0, "1 0.04 0.03 1")
+    o:setField("radius", 0, "6")
+    o:setField("brightness", 0, "2")
+    o:setField("castShadows", 0, "0")
+    o.canSave = false
+    o:registerObject(Sim.getUniqueName("rr_entity_eye"))
+    scenetree.MissionGroup:addObject(o)
+    hz.eyes[i] = o
+  end
+end
+handlers.horror = function(c)
+  hz.on, hz.level, hz.dist, hz.bearing = c.on and true or false, c.level or 0, c.dist, c.bearing
+  if not hz.on or hz.level < 1 or not hz.dist or hz.dist > EYE_SEE_M then hzClear() end
+end
+M.hzState = function() return {on = hz.on, level = hz.level, dist = hz.dist, eyes = #hz.eyes} end
+local function hzUpdate(dt)
+  if not hz.on or hz.level < 1 or not hz.dist or hz.dist > EYE_SEE_M then return end
+  local v = player()
+  if not v then return end
+  local vp = vec3(v:getPosition())
+  local b = math.rad(hz.bearing or 0)
+  local target = vp + vec3(math.sin(b) * hz.dist, math.cos(b) * hz.dist, 0)
+  target.z = vp.z                                       -- the car's height: close enough for a light in the dark
+  if #hz.eyes == 0 then hzMakeEyes() end
+  hz.pos = hz.pos and (hz.pos + (target - hz.pos) * math.min(1, dt * 4)) or target
+  local side = vec3(math.cos(b), -math.sin(b), 0) * 0.32
+  local t = os.clockhp()
+  local flick = (math.sin(t * 23) * math.sin(t * 7.3) > 0.82) and 0.15 or 1   -- now and then they gutter
+  local k = flick * (0.7 + 0.3 * hz.level / 3)
+  for i, o in ipairs(hz.eyes) do
+    local p = hz.pos + (i == 1 and side or -side) + vec3(0, 0, 1.9)
+    o:setPosition(p)
+    o:setField("brightness", 0, tostring(2.2 * k))
+    o:setField("radius", 0, tostring(5 + hz.level * 3))
+  end
+end
 handlers.goto = doGoto
 handlers.line = function(c)
   lineInfo = {routeID = c.routeID, direction = c.direction, routeColor = c.routeColor, tasklist = c.tasklist,
@@ -1757,6 +1804,7 @@ local function onUpdate(dtReal)
     lineAgainAt = nil
     if lineInfo then busEvent("bus_setLineInfo", lineInfo) end
   end
+  hzUpdate(dtReal)
   if a then
     drawMarkers(a)
     if #standees > 0 and not (a.rebasing and a.rebasing()) then
@@ -1835,6 +1883,7 @@ M.onExtensionLoaded = function()
   end
 end
 M.onExtensionUnloaded = function()
+  hzClear()
   drop(standees)
   for _, st in pairs(seated) do                   -- placed models go; car parts stay (picked up again on load)
     if st.obj then pcall(function() st.obj:delete() end) end

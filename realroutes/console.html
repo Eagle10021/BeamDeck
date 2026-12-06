@@ -205,6 +205,33 @@
     background: radial-gradient(circle at 50% 50%, transparent 30%, rgba(255,30,60,.55)); }
   .flash.go { animation: flash 1.4s ease-out; }
   @keyframes flash { 0% { opacity: 0; } 12% { opacity: 1; } 30% { opacity: .3; } 45% { opacity: .9; } 100% { opacity: 0; } }
+  /* horror mode: the entity's icon on the map, a dread vignette at the map's edges and a STAY SAFE banner */
+  .ent { width: 46px; height: 46px; filter: drop-shadow(0 0 8px #b0122a); animation: entbreath 2.4s ease-in-out infinite; }
+  .ent svg { width: 100%; height: 100%; display: block; }
+  .entedge { position: absolute; z-index: 9; width: 46px; height: 46px; margin: -23px 0 0 -23px; pointer-events: none; display: none;
+    filter: drop-shadow(0 0 8px #b0122a); }
+  .entedge svg { width: 100%; height: 100%; display: block; }
+  .entedge i { position: absolute; left: 50%; top: 50%; width: 0; height: 0; border-left: 7px solid transparent; border-right: 7px solid transparent;
+    border-bottom: 14px solid #ff4d63; transform-origin: 0 0; }
+  .entedge b { position: absolute; left: 50%; top: 100%; transform: translateX(-50%); margin-top: 2px; font-size: 12px; color: #ffb4c0;
+    background: rgba(10,6,16,.85); padding: 1px 6px; border-radius: 8px; white-space: nowrap; }
+  .ent.l2 { animation-duration: 1.2s; } .ent.l3 { animation-duration: .55s; filter: drop-shadow(0 0 14px #ff1f3d); }
+  @keyframes entbreath { 50% { transform: scale(1.18); } }
+  .dread { position: absolute; inset: 0; z-index: 3; pointer-events: none; border-radius: inherit; opacity: 0;
+    transition: opacity 1.2s; background: radial-gradient(ellipse at 50% 50%, transparent 45%, rgba(110,0,25,.75) 100%); }
+  .dread.l1 { opacity: .25; } .dread.l2 { opacity: .6; animation: dread 1.6s ease-in-out infinite; }
+  .dread.l3 { opacity: .95; animation: dread .7s ease-in-out infinite; }
+  @keyframes dread { 50% { opacity: .35; } }
+  .ov-hor { left: 50%; top: 16px; transform: translate(-50%, -160%); padding: 10px 24px; text-align: center; display: block;
+    background: linear-gradient(135deg, #120812, #3a0a18); border-color: #b0122a; box-shadow: 0 8px 30px rgba(176,18,42,.5);
+    min-width: 280px; transition: transform .5s cubic-bezier(.3,1.5,.5,1), opacity .4s; opacity: 0; visibility: hidden; }
+  .ov-hor.on { transform: translate(-50%, 0); opacity: 1; visibility: visible; }
+  .ov-hor b { display: block; font-size: 13px; letter-spacing: .32em; color: #ff8fa0; }
+  .ov-hor div { font-size: 22px; font-weight: 800; color: #f4e9ff; }
+  .ov-hor span { font-size: 15px; color: #d9b4ff; }
+  .tag.evac { background: #3a0a18; color: #ffb4c0; }
+  .online.horror { margin-left: 0; background: #1a0a14; color: #ff8fa0; border: 2px solid #5a1030; }
+  .online.horror.on { background: #6d0a1c; color: #fff; border-color: #ff4d63; box-shadow: 0 0 18px rgba(255,30,60,.45); }
   .hosp { width: 34px; height: 34px; border-radius: 50%; background: #e8273b; border: 3px solid #fff; display: grid; place-items: center;
     box-shadow: 0 0 0 0 rgba(232,39,59,.7); animation: hosp 1.6s infinite; }
   .hosp svg { width: 20px; height: 20px; }
@@ -394,6 +421,9 @@
   <label style="display:block">Volume <b id="vVolTxt"></b><input type="range" id="vVol" min="0" max="1.5" step="0.05"></label>
   <label style="display:block">Speaking speed <b id="vRateTxt"></b><input type="range" id="vRate" min="0.6" max="1.3" step="0.05"></label>
   <label style="display:block">Clock <select id="vClock"><option value="12">12-hour</option><option value="24">24-hour</option><option value="auto">Follow this device</option></select></label>
+  <label>Horror: Fairy whispers <input type="checkbox" id="vFairy"></label>
+  <label style="display:block">Fairy's voice<select id="vFairyVoice" style="margin-top:8px">
+    <option value="emma">Soft and calm (Nicole + Emma)</option><option value="heart">Warm and clear (Nicole + Heart)</option></select></label>
   <label>Stop and route announcements <input type="checkbox" id="vStops"></label>
   <label>Directions <input type="checkbox" id="vNav"></label>
   <label>Riders talk out loud <input type="checkbox" id="vRiders"></label>
@@ -421,7 +451,8 @@
     <div class="kpi"><b id="rEarn">$0.00</b><span>Today</span></div>
     <div class="kpi"><b id="rTrips">0</b><span>Trips</span></div>
     <div class="kpi"><b id="rRating">–</b><span>Rating</span></div>
-    <button class="online" id="rOnline">Go online</button>
+    <button class="online horror" id="rHorror" title="Something follows the car; riders become evacuees">Horror: off</button>
+    <button class="online" id="rOnline" style="margin-left:0">Go online</button>
   </div>
   <div class="card mapbox"><div id="rMap" style="height:100%"></div><button class="recenter" id="rRecenter">◎ Follow</button></div>
   <div class="rcol"><div class="card rmain" id="rMain" style="flex:1"></div><div class="rside" id="rSide"></div></div>
@@ -828,6 +859,34 @@ function RRMap(el, btn) {
   // emergency mode: red pulsing route, siren light at the edges, a banner; cine = the camera is in the cinematic
   const siren = document.createElement("div"); siren.className = "siren"; el.parentElement.appendChild(siren);
   const oEmg = ov("ov-emg", "<b>EMERGENCY</b><div></div><span></span>");
+  // horror mode: the entity on the map, the dread at the edges, the banner
+  const entEl = document.createElement("div"); entEl.className = "ent";
+  entEl.innerHTML = '<svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="21" fill="#0a0610" stroke="#b0122a" stroke-width="3"/>' +
+    '<polygon points="9,19 23,26 21,30 10,26" fill="#f4e9ff"/><polygon points="39,19 25,26 27,30 38,26" fill="#f4e9ff"/>' +
+    '<circle cx="19" cy="26.5" r="2" fill="#ff1f3d"/><circle cx="29" cy="26.5" r="2" fill="#ff1f3d"/>' +
+    '</svg>';
+  const ent = new maplibregl.Marker({element: entEl});
+  let entOn = false, entLast = null;
+  const edge = document.createElement("div"); edge.className = "entedge";
+  edge.innerHTML = entEl.innerHTML + "<i></i><b></b>"; el.parentElement.appendChild(edge);
+  // on the map when it is in view; otherwise an icon at the map's edge pointing to where it is
+  const drawEnt = () => {
+    const h = entLast;
+    if (!h || !ready) { edge.style.display = "none"; return; }
+    const w = el.clientWidth, ht = el.clientHeight;
+    const p = m.project([h.lon, h.lat]);
+    const inside = p.x > 40 && p.x < w - 40 && p.y > 40 && p.y < ht - 40;
+    if (inside) { edge.style.display = "none"; if (!entOn) { ent.addTo(m); entOn = true; } return; }
+    if (entOn) { ent.remove(); entOn = false; }
+    const cx = w / 2, cy = ht / 2, dx = p.x - cx, dy = p.y - cy;
+    const k = Math.min((w / 2 - 34) / Math.max(1, Math.abs(dx)), (ht / 2 - 34) / Math.max(1, Math.abs(dy)));
+    edge.style.display = "block"; edge.style.left = (cx + dx * k) + "px"; edge.style.top = (cy + dy * k) + "px";
+    edge.querySelector("i").style.transform = `rotate(${Math.atan2(dy, dx) * 180 / Math.PI + 90}deg) translate(-7px, -42px)`;
+    edge.querySelector("b").textContent = h.dist + " m";
+  };
+  m.on("move", drawEnt);
+  const dread = document.createElement("div"); dread.className = "dread"; el.parentElement.appendChild(dread);
+  const oHor = ov("ov-hor", "<b>STAY SAFE</b><div></div><span></span>");
   const hospEl = document.createElement("div"); hospEl.className = "hosp";
   hospEl.innerHTML = '<svg viewBox="0 0 20 20"><path d="M8 3h4v5h5v4h-5v5H8v-5H3V8h5z" fill="#fff"/></svg>';
   const hosp = new maplibregl.Marker({element: hospEl});
@@ -918,6 +977,24 @@ function RRMap(el, btn) {
       if (!placed) { me.addTo(m); placed = true; m.jumpTo({center: [lon, lat], zoom: mapView === "chase" ? 17 : 16}); }
       if (!follow && Date.now() - lastTouch > 20000) { follow = true; btn.classList.remove("on"); }
       if (follow && !cine) camera(lat, lon, hd, 110);
+    },
+    /** Horror mode: {on, level, dist, bearing, show, lat, lon} from the helper. */
+    entity(h) {
+      const lvl = h && h.on ? h.level : 0;
+      dread.className = "dread" + (lvl ? " l" + lvl : "");
+      const show = !!(h && h.on && h.show && h.lat != null);
+      entLast = show ? h : null;
+      if (show) { ent.setLngLat([h.lon, h.lat]); entEl.className = "ent l" + lvl; edge.className = "entedge"; }
+      drawEnt();
+      if (!show && entOn) { ent.remove(); entOn = false; }
+      oHor.classList.toggle("on", lvl >= 2);
+      if (lvl >= 2) {
+        const hd = lastPos ? (lastPos[2] || 0) : 0;
+        const rel = (((h.bearing || 0) - hd) % 360 + 360) % 360;
+        const where = rel < 45 || rel >= 315 ? "ahead" : rel < 135 ? "to your right" : rel < 225 ? "behind you" : "to your left";
+        oHor.querySelector("div").textContent = lvl >= 3 ? "IT IS RIGHT BEHIND YOU" : "IT IS CLOSE";
+        oHor.querySelector("span").textContent = `${h.dist} m ${where}`;
+      }
     },
     /** Emergency mode on or off: {dest, medical} or null. */
     emergency(info) {
@@ -1089,6 +1166,7 @@ function setMode(m, share = true) {
 $("modes").onclick = e => { const b = e.target.closest("button"); if (b) setMode(b.dataset.m); };
 const money = v => "$" + (v || 0).toFixed(2);
 const ride = a => api("api/rides", {action: a});
+$("rHorror").onclick = () => api("api/rides", {action: "horror", on: !(lastRides && lastRides.horror && lastRides.horror.on)});
 $("rOnline").onclick = () => ride(lastRides && lastRides.state !== "offline" ? "offline" : "online");
 let lastRides = null, lastShift = null, lastReqKey = null, shownLast = null, rTab = "drive", lastGame = {};
 let picV = 0;                                  // bumped when a picture is replaced, so the page loads the new one
@@ -1269,6 +1347,7 @@ function drawProfile() {
 const fmtMins = m => m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`;
 const rideTags = q => {
   const t = [];
+  if (q.evacuee) t.push(`<span class="tag evac">Evacuee</span>`);
   if (q.emergency) t.push(`<span class="tag emg">${q.emergency === "medical" ? "Medical emergency" : "Emergency"}</span>`);
   if (q.kind === "airport") t.push(`<span class="tag air">Airport run</span>`);
   if (q.kind === "long") t.push(`<span class="tag long">Long trip</span>`);
@@ -1302,11 +1381,14 @@ function renderRides(r, g) {
   const on = r.state !== "offline";
   $("rOnline").textContent = on ? "Go offline" : "Go online";
   $("rOnline").className = "online" + (on ? " off" : "");
+  const hor = !!(r.horror && r.horror.on);
+  $("rHorror").textContent = hor ? "Horror: on" : "Horror: off";
+  $("rHorror").className = "online horror" + (hor ? " on" : "");
   const q = r.req, M = $("rMain");
   let side = "";
   if (!g.connected) M.innerHTML = `<div class="big1">Game not connected</div><div class="big2">Start BeamNG and load BeamNG.Earth's world.</div>`;
   else if (r.state === "offline") M.innerHTML = `<div class="big1">You're offline</div><div class="big2">Go online to get ride requests from real places around you. Any car works.</div>`;
-  else if (r.state === "online") M.innerHTML = `<div class="pulse">🚗</div><div class="big1" style="text-align:center">Finding riders…</div>
+  else if (r.state === "online") M.innerHTML = `<div class="pulse">🚗</div><div class="big1" style="text-align:center">${hor ? "Finding evacuees…" : "Finding riders…"}</div>
       <div class="big2" style="text-align:center">${r.places ? r.places + " places nearby" : "Looking up places round you…"}</div>
       ${r.session ? `<div class="big2" style="text-align:center;margin-top:10px">Online ${fmtMins(r.session.mins)} · ${r.session.trips} ride${r.session.trips === 1 ? "" : "s"} · ${money(r.session.earned)}</div>` : ""}`;
   else if (q && r.state === "offered") {
@@ -1390,7 +1472,7 @@ async function tick() {
     // (the car's position comes from poseTick, 10 times a second)
     const rq = st.rides && st.rides.req;
     const rDest = rq ? (st.rides.state === "on_trip" ? "Drop-off: " + rq.dest.name : "Pickup: " + rq.pickup.name) : null;
-    if (rMap) { rMap.hud(g, rDest); rMap.turn(st.nav); }
+    if (rMap) { rMap.hud(g, rDest); rMap.turn(st.nav); rMap.entity(st.rides && st.rides.horror); }
     if (bMap) bMap.turn(st.nav);
     if (bMap) bMap.hud(g, st.shift && st.shift.next[0] ? "Next stop: " + st.shift.next[0].name : null);
     if (g.connected) updateRoute(g.routeVersion);
@@ -1518,6 +1600,7 @@ function applyPrefs(p, sp) {
   }
   // the speech box shows the shared settings (not while a slider is being dragged)
   $("vOn").checked = p.speechOn; $("vWhere").value = p.speakOn; $("vStops").checked = p.sayStops;
+  $("vFairy").checked = p.sayFairy !== false; $("vFairyVoice").value = p.fairyVoice || "emma";
   $("vNav").checked = p.sayNav; $("vRiders").checked = p.sayRiders;
   if (document.activeElement !== $("vVol")) $("vVol").value = p.speechVol;
   $("vVolTxt").textContent = Math.round(+$("vVol").value * 100) + "%";
@@ -1547,6 +1630,8 @@ if (location.hash === "#head") {                       // a link straight to it:
 document.addEventListener("click", e => { if (!e.target.closest("#voiceBox")) $("voiceBox").classList.remove("on"); });
 $("vOn").onchange = e => setPrefs({speechOn: e.target.checked});
 $("vWhere").onchange = e => setPrefs({speakOn: e.target.value});
+$("vFairy").onchange = e => setPrefs({sayFairy: e.target.checked});
+$("vFairyVoice").onchange = e => setPrefs({fairyVoice: e.target.value});
 $("vStops").onchange = e => setPrefs({sayStops: e.target.checked});
 $("vNav").onchange = e => setPrefs({sayNav: e.target.checked});
 $("vRiders").onchange = e => setPrefs({sayRiders: e.target.checked});

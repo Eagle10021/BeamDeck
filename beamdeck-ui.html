@@ -1330,6 +1330,14 @@
           </svg>
           App sound
         </button>
+        <button data-src="radio">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="2"></circle>
+            <path d="M16.24 7.76a6 6 0 0 1 0 8.49M7.76 16.24a6 6 0 0 1 0-8.49M19.07 4.93a10 10 0 0 1 0 14.14M4.93 19.07a10 10 0 0 1 0-14.14"></path>
+          </svg>
+          Radio
+        </button>
       </div>
       <div id="browse" style="display:flex;flex-direction:column;gap:8px;flex:1;min-height:0">
         <div class="row">
@@ -1344,6 +1352,20 @@
         </div>
         <div id="crumbs"></div>
         <div id="list"></div>
+      </div>
+      <div id="radio" style="display:none;flex-direction:column;gap:8px;flex:1;min-height:0">
+        <div class="row">
+          <input id="rsearch" type="text" placeholder="Search stations (name, genre)">
+          <button id="rgo">Search</button>
+        </div>
+        <div class="row" id="rchips" style="flex-wrap:wrap;gap:6px">
+          <button data-state="California">California</button><button data-state="Oregon">Oregon</button>
+          <button data-state="Washington">Washington</button><button data-state="Nevada">Nevada</button>
+          <button data-tag="oldies">Oldies</button><button data-tag="jazz">Jazz</button><button data-tag="news">News</button>
+        </div>
+        <div class="hint" id="rhint">Real stations from the radio-browser.info directory, played through the car's sound.
+          In horror mode they fade into static as it gets close.</div>
+        <div id="rlist"></div>
       </div>
       <div id="appsound" class="card" style="display:none;flex-direction:column;gap:10px">
         <div class="card-head">
@@ -2004,6 +2026,7 @@
         else if (m.type === "pane") mapPane = m.where || ""
         else if (m.type === "gamecmd") gameCmd(m)
         else if (m.type === "say") onSay(m)
+        else if (m.type === "horror") onHorror(m)
         else if (m.type === "active") {
           windowActive = m.on; if (!m.on) { stopSending(); stopReceiving(); stopScreen(); micStop(); stopVoiceWs() }
           setStatus(m.on ? "Keep this window open: the sound plays from here." : "BeamDeck is open in another window: that one plays the car sound now.", !m.on)
@@ -2080,8 +2103,16 @@
       const sPan = ctx.createStereoPanner(), sCar = ctx.createGain(), sVol = ctx.createGain()
       sLp.connect(sPan); sPan.connect(sCar); sCar.connect(sVol); sVol.connect(ctx.destination)
       const duck = ctx.createGain()
-      gain.disconnect(); gain.connect(duck); duck.connect(ctx.destination)
-      nodes = { hp, body, lp, pan, gain, analyser, pcmIn, mpDest, sLp, sPan, sCar, sVol, duck, bins: new Uint8Array(analyser.frequencyBinCount) }
+      // horror mode: the sound fades in and out (hz) and static (noise) is mixed in before the car's colouring
+      const hz = ctx.createGain()
+      gain.disconnect(); gain.connect(hz); hz.connect(duck); duck.connect(ctx.destination)
+      const nb = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate), nd = nb.getChannelData(0)
+      for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1
+      const noise = ctx.createBufferSource(); noise.buffer = nb; noise.loop = true
+      const nbp = ctx.createBiquadFilter(); nbp.type = "bandpass"; nbp.frequency.value = 2200; nbp.Q.value = 0.6
+      const noiseGain = ctx.createGain(); noiseGain.gain.value = 0
+      noise.connect(nbp); nbp.connect(noiseGain); noiseGain.connect(hp); noise.start()
+      nodes = { hp, body, lp, pan, gain, analyser, pcmIn, mpDest, sLp, sPan, sCar, sVol, duck, hz, noiseGain, nbp, bins: new Uint8Array(analyser.frequencyBinCount) }
       // while paused (Chromium waits for a click) the shared music would be silence: start a fresh stream once it runs
       ctx.onstatechange = () => { if (ctx.state === "running" && mpSend && mpMe) startSending(mpMe) }
       applyAudio()
@@ -2118,6 +2149,29 @@
       nodes.sCar.gain.setTargetAtTime(g, t, k)
     }
 
+    // ---------------- horror mode: the radio fades into static as the entity gets close ----------------
+    // level 0 clean, 1 a little hiss and the odd dip, 2 heavy hiss and long dropouts, 3 mostly static
+    let horrorLevel = 0, horrorDip = 0, horrorDipT = 0
+    const HZ_NOISE = [0, 0.012, 0.05, 0.16], HZ_DIP = [0, 0.08, 0.22, 0.5]
+    function horrorTick() {
+      if (!nodes) return
+      const t = ctx.currentTime, L = opts.horrorFx === false ? 0 : horrorLevel
+      let music = 1, noise = HZ_NOISE[L]
+      if (L > 0) {
+        if (horrorDipT <= 0 && Math.random() < HZ_DIP[L] * 0.35) horrorDipT = 0.15 + Math.random() * (0.5 + L * 0.7)
+        if (horrorDipT > 0) { horrorDipT -= 0.12; music = 0.05 + Math.random() * 0.2; noise *= 2.2 }
+        else music = L === 3 ? 0.45 + Math.random() * 0.35 : L === 2 ? 0.8 : 1
+        nodes.nbp.frequency.setTargetAtTime(1200 + Math.random() * 3500, t, 0.05)      // the station drifts
+      }
+      nodes.hz.gain.setTargetAtTime(music, t, 0.04)
+      nodes.noiseGain.gain.setTargetAtTime(noise * (0.7 + Math.random() * 0.6), t, 0.05)
+    }
+    setInterval(horrorTick, 120)
+    function onHorror(m) {
+      horrorLevel = m.on ? Math.max(0, Math.min(3, m.level | 0)) : 0
+      ensureAudio()
+    }
+
     // ---------------- Real Routes announcements and directions (Piper on this PC) ----------------
     const sayQueue = []
     let saying = false
@@ -2134,13 +2188,28 @@
         const buf = await ctx.decodeAudioData(await (await fetch(m.url)).arrayBuffer())
         const t0 = ctx.currentTime + 0.05
         nodes.sVol.gain.setValueAtTime(Math.max(0, Math.min(1.5, m.vol ?? 0.9)), t0)
-        nodes.duck.gain.setTargetAtTime(0.3, t0, 0.08)
+        nodes.duck.gain.setTargetAtTime(m.kind === "fairy" ? 0.18 : 0.3, t0, 0.08)
         let start = t0 + 0.15
         if (m.ding) start = chime(t0) + 0.1           // a bus's two-tone ding before stops and routes
-        const src = ctx.createBufferSource(); src.buffer = buf; src.connect(nodes.sLp)
+        const src = ctx.createBufferSource(); src.buffer = buf
+        if (m.kind === "fairy") { const f = fairyChain(); f.out.gain.setValueAtTime(Math.max(0, Math.min(1.8, (m.vol ?? 0.9) * 1.2)), t0); src.connect(f.in) }   // horror mode: in the headphones, not the car
+        else src.connect(nodes.sLp)
         src.onended = () => setTimeout(sayNext, 250)
         src.start(start)
       } catch (e) { setTimeout(sayNext, 50) }
+    }
+    // Fairy in horror mode: straight to the output (the car's body, doors and distance never touch her), a little
+    // air around the voice from a short feedback echo, and the music ducked a bit further than for the announcer
+    function fairyChain() {
+      if (nodes.fairy) return nodes.fairy
+      const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 170
+      const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 6200
+      const dl = ctx.createDelay(1); dl.delayTime.value = 0.12
+      const fb = ctx.createGain(); fb.gain.value = 0.32; dl.connect(fb); fb.connect(dl)
+      const wet = ctx.createGain(); wet.gain.value = 0.35
+      const out = ctx.createGain(); out.gain.value = 1.15
+      hp.connect(lp); lp.connect(out); lp.connect(dl); dl.connect(wet); wet.connect(out); out.connect(ctx.destination)
+      return (nodes.fairy = {in: hp, out})
     }
     function chime(t) {
       [[784, 0], [587, 0.32]].forEach(([f, d]) => {
@@ -2229,7 +2298,7 @@
     master.addEventListener("timeupdate", () => {
       if (appKey) return
       if (!seeking) { $("seek").value = master.currentTime; updateSliderFill($("seek")) }
-      $("time").textContent = fmt(master.currentTime) + " / " + fmt(master.duration)
+      $("time").textContent = current && current.kind === "radio" ? "LIVE" : fmt(master.currentTime) + " / " + fmt(master.duration)
     })
     master.addEventListener("play", () => setPlayButton(false))
     master.addEventListener("pause", () => setPlayButton(true))
@@ -2286,9 +2355,10 @@
     function setSource(s) {
       opts.msrc = s; saveOpts()
       document.querySelectorAll("#msrc button").forEach(b => b.classList.toggle("on", b.dataset.src === s))
-      $("browse").style.display = s === "app" ? "none" : "flex"
+      $("browse").style.display = s === "app" || s === "radio" ? "none" : "flex"
       $("appsound").style.display = s === "app" ? "flex" : "none"
-      if (s === "app") loadApps(); else browseHome()
+      $("radio").style.display = s === "radio" ? "flex" : "none"
+      if (s === "app") loadApps(); else if (s === "radio") { if (!$("rlist").children.length) radioSearch({ state: "California" }) } else browseHome()
     }
     document.querySelectorAll("#msrc button").forEach(b => b.onclick = () => setSource(b.dataset.src))
     function renderCrumbs() {
@@ -2395,6 +2465,36 @@
       if (opts.msrc === "app") loadApps()
     }, 1500)
     setSource(opts.msrc)
+
+    // ---------------- radio (stations through the car; /radio/stream is the server's proxy) ----------------
+    let radioStations = []
+    function radioSearch(q) {
+      $("rlist").innerHTML = '<div class="empty">Searching…</div>'
+      getJSON("/radio/search?" + new URLSearchParams(Object.assign({ cc: q.state ? "US" : "" }, q)).toString()).then(r => {
+        radioStations = r.stations || []
+        if (!radioStations.length) { $("rlist").innerHTML = `<div class="empty">${esc(r.error || "No stations found.")}</div>`; return }
+        $("rlist").innerHTML = radioStations.map((st, i) => `<div class="item${current && current.kind === "radio" && current.key === st.url ? " now" : ""}" data-i="${i}">
+          ${st.favicon ? `<img src="${esc(st.favicon)}" loading="lazy" onerror="this.style.visibility='hidden'">` : ""}
+          <div class="t"><b>${esc(st.name)}</b><small>${esc([st.state, st.codec, st.bitrate ? st.bitrate + " kbps" : "", st.tags].filter(Boolean).join(" · "))}</small></div></div>`).join("")
+        $("rlist").querySelectorAll(".item").forEach(el => el.onclick = () => playRadio(radioStations[+el.dataset.i]))
+      }).catch(() => { $("rlist").innerHTML = '<div class="empty">Couldn\'t load stations.</div>' })
+    }
+    function playRadio(st) {
+      if (appKey) { send({ type: "appsound", key: "" }); appKey = ""; renderApps() }
+      ensureAudio()
+      current = { kind: "radio", key: st.url, title: st.name }
+      queue = []; qi = -1
+      preview.removeAttribute("src"); preview.load(); $("ph").style.display = ""; $("ph").textContent = "RADIO"
+      master.src = "/radio/stream?u=" + encodeURIComponent(st.url)
+      master.play().then(() => setStatus("▶ " + st.name)).catch(e => setStatus("Couldn't play: " + e.message, true))
+      setNow({ title: st.name, artist: "Radio", album: st.state || "", cover: "" })
+      send({ type: "np", title: st.name, artist: "Radio", album: st.state || "", dur: 0, cover: "" })
+      sendState(true)
+      $("rlist").querySelectorAll(".item").forEach((el, i) => el.classList.toggle("now", radioStations[i] === st))
+    }
+    $("rgo").onclick = () => radioSearch({ q: $("rsearch").value.trim() })
+    $("rsearch").addEventListener("keydown", e => { if (e.key === "Enter") $("rgo").click() })
+    $("rchips").querySelectorAll("button").forEach(b => b.onclick = () => radioSearch(b.dataset.state ? { state: b.dataset.state } : { tag: b.dataset.tag, cc: "US" }))
 
     // ---------------- links and video ----------------
     function startPlayback(key, title, audioSrc, previewSrc) {

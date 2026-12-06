@@ -33,6 +33,15 @@ CHANGE_CHANCE = 0.08                                    # riders who change thei
 EMERGENCY_BONUS = 1.25                                  # priority fare for an emergency
 HOSPITAL = re.compile(r"\b(hospital|h[ôo]pital|emergency|urgent care|clinic)\b", re.I)
 
+# horror mode (horror.py): the riders are evacuees running from whatever follows the car
+EVAC_BONUS = 1.6
+EVAC_LINES = {
+    1: ["Did you see that? Something's behind us.", "I think it's following us.", "Please don't stop."],
+    2: ["It's getting closer. Faster!", "It's right there, in the mirror!", "Don't slow down, please, don't slow down!"],
+    3: ["IT'S RIGHT BEHIND US! GO! GO!", "Drive! Just drive!", "Oh no. Oh no, no, no."],
+}
+EVAC_NARRATOR = {1: "Something is behind you.", 2: "It is close. Keep moving.", 3: "IT IS RIGHT BEHIND YOU."}
+
 PICKUP_CATS = ["group:food", "group:shop", "group:lodging", "group:culture", "group:education", "group:health",
                "group:transit", "group:park"]
 DEST_CATS = PICKUP_CATS
@@ -52,6 +61,15 @@ MOODS = [
 def dist_m(a, b):
     la = math.radians((a[0] + b[0]) / 2)
     return math.hypot((a[0] - b[0]) * 110574, (a[1] - b[1]) * 111320 * math.cos(la))
+
+
+def now_ok(obj, gap):
+    """True at most once per `gap` seconds for this object (keeps the passengers from talking over each other)."""
+    t = time.time()
+    if t - getattr(obj, "_say_t", 0) < gap:
+        return False
+    obj._say_t = t
+    return True
 
 
 def pretty_cat(c):
@@ -90,6 +108,7 @@ class Rides:
         self.pending_q = {}
         self._far_by = {}
         self._fail_noted = 0
+        self.horror = None                   # horror.Horror, set by the helper
 
     # ---- riders: the player's own people (pictures in the avatar folder: added in the console, or made by
     # make_avatars.py) and the built-in generic people (people.py) ----
@@ -403,6 +422,59 @@ class Rides:
             self.state, self.req = "online", None
             self.next_req_at = time.time() + random.uniform(*REQUEST_EVERY)
 
+    # ---- horror mode ----
+    def set_horror(self, on):
+        if not self.horror:
+            return
+        if on and self.state == "offline":
+            self.go_online(True)
+        self.horror.set_on(on, self.pose)
+        if on:
+            self._fairy("on", force=True)
+        self.stats["horror"] = bool(on)
+        self._save()
+
+    def _horror_events(self):
+        """Level changes: the passengers cry out, the game gets a short warning; and it may have caught the car."""
+        hz = self.horror
+        r = self.req
+        carrying = bool(r and self.state in ("boarding", "on_trip") and r["mood"].get("evacuee"))
+        for old, new in hz.take_events():
+            if new <= old:
+                continue
+            if carrying and now_ok(self, 6):
+                self.say(random.choice(EVAC_LINES[new]), "bad" if new >= 2 else "warn")
+            else:
+                self.send([{"cmd": "notify", "text": EVAC_NARRATOR[new], "secs": 4}])
+            self._fairy(f"level{new}", force=new >= 3)
+        if hz.take_caught():
+            self._caught()
+
+    def _fairy(self, key, force=False):
+        """Fairy whispers a line (the helper speaks it in her voice through BeamDeck)."""
+        line = self.horror.fairy_line(key, force) if self.horror else None
+        if line:
+            self.announce(line, "fairy")
+
+    def _caught(self):
+        self._fairy("caught", force=True)
+        r = self.req
+        if r and self.state in ("to_pickup", "boarding", "on_trip") and r["mood"].get("evacuee"):
+            self.note("bad", f"It caught {r['name']}. The evacuation failed")
+            self.send([{"cmd": "notify", "text": f"It reached {r['name']}. They didn't make it.", "secs": 7}])
+            self._session_add(cancelled=1)
+            self.stats["history"] = ([{"t": round(time.time()), "name": r["name"], "avatar": r.get("avatar"),
+                                       "pickup": r["pickup"]["name"], "dest": r["dest"]["name"], "km": r["km"],
+                                       "fare": r["fare"], "pay": 0, "cancelled": True, "caught": True}]
+                                     + self.stats.get("history", []))[:300]
+            self._save()
+            self._seated(False)
+            self._clear_game()
+            self.state, self.req = "online", None
+            self.next_req_at = time.time() + random.uniform(*REQUEST_EVERY) + 20
+        else:
+            self.send([{"cmd": "notify", "text": "It touched the car. Keep moving.", "secs": 4}])
+
     def _clear_game(self):
         self.send([{"cmd": "gpsClear"}, {"cmd": "markers", "stops": []}, {"cmd": "seated", "people": []}])
         if not getattr(self, "_standee_off_at", 0):
@@ -415,7 +487,10 @@ class Rides:
     # ---- the request generator ----
     def _make_request(self):
         me = (self.pose["lat"], self.pose["lon"])
+        hz = self.horror if (self.horror and self.horror.on) else None
         near = [p for p in self.places if 80 < dist_m(me, (p["lat"], p["lon"])) < PICKUP_R]
+        if hz:                                   # evacuees wait where it is not (yet): at least 250 m from it
+            near = [p for p in near if hz.far_from(p, 250)] or near
         if not near:
             return False
         pick = random.choice(near[:60])
@@ -449,6 +524,11 @@ class Rides:
                 # a medical emergency: nothing about the driving matters, only getting there
                 dest, kind = random.choice(care), "emergency"
                 mood = dict(mood, medical=True, note="Medical emergency: get them to the hospital")
+        if hz:                                   # a shelter: far from it, a real drive away from the pickup
+            safe = [p for p in pool if hz.far_from(p, 1100) and 800 < dist_m(pp, (p["lat"], p["lon"])) < 7000]
+            if safe:
+                dest, kind = random.choice(safe), "evacuation"
+            mood = {"note": "Evacuee: it is out there, get them to safety", "hurry": True, "evacuee": True, "tip": 1.4}
         km = dist_m(pp, (dest["lat"], dest["lon"])) * 1.3 / 1000
         mins = km / 32 * 60 + 2                  # ~32 km/h in town, plus lights
         hour = time.localtime().tm_hour
@@ -460,6 +540,8 @@ class Rides:
         fare = max(MIN_FARE, (BASE + PER_KM * km + PER_MIN * mins) * surge)
         if mood.get("emergency"):
             fare *= EMERGENCY_BONUS
+        if mood.get("evacuee"):
+            fare *= EVAC_BONUS
         if kind == "long":
             fare *= LONG_BONUS
         elif kind == "airport":
@@ -483,6 +565,9 @@ class Rides:
                     "pickup_m": round(dist_m(me, pp)), "mood": mood, "offered_at": time.time(),
                     "jolts": 0, "crash": 0, "speeding_s": 0.0,
                     "board_left": random.uniform(*BOARD_S) + mood.get("board", 0) + 3 * (len(party) - 1)}
+        if mood.get("evacuee"):
+            self.req["dest"]["name"] = "Shelter: " + self.req["dest"]["name"]
+            self.req["_danger"] = 0.0
         self.state = "offered"
         self.note("ok", f"Request: {self.req['name']} → {dest['name']} (${self.req['fare']:.2f})")
         self.send([{"cmd": "notify", "text": f"Ride request: {self.req['name']}, ${self.req['fare']:.2f}", "secs": 4}])
@@ -533,6 +618,9 @@ class Rides:
     # ---- the driving loop (10 Hz) ----
     def update(self, m):
         self.pose = m
+        if self.horror and self.horror.on:
+            self.horror.update(m)
+            self._horror_events()
         if getattr(self, "_standee_off_at", 0) and time.time() > self._standee_off_at and self.state in ("online", "offline"):
             self._standee_off_at = 0
             self._standee()
@@ -563,6 +651,10 @@ class Rides:
             if self._near(me, (self.req["pickup"]["lat"], self.req["pickup"]["lon"]), self.req.get("pickup_spot")) and speed < STOPPED_MS:
                 self.state = "boarding"
                 self.req.setdefault("pickup_s", now - self.req["accepted_at"])
+                if self.req["mood"].get("evacuee") and self.horror and self.horror.on:
+                    d = self.req["dest"]
+                    self.horror.haunt(me, (d["lat"], d["lon"]))      # it turns up while they climb in
+                    self._fairy("boarding")
                 self.send([{"cmd": "notify", "text": f"{self.req['name']} is getting in…", "secs": 3}])
                 hd = (m.get("heading") or 0)
                 side = math.radians(hd + 90)                   # 2.2 m to the right of the car, lined up along it
@@ -573,14 +665,16 @@ class Rides:
             if speed > 2:
                 self.state = "to_pickup"            # drove off before they got in
             else:
-                self.req["board_left"] -= 0.1
+                hz = self.horror
+                self.req["board_left"] -= 0.2 if (hz and hz.on and hz.level >= 2 and self.req["mood"].get("evacuee")) else 0.1
                 if self.req["board_left"] <= 0:
                     self._standee()
                     self._seated(True)
                     mood = self.req["mood"]
                     self.say(random.choice(["Hi! Thanks for picking me up.", "Hey there!", "Hello! Nice car.",
                                             "Hi, thanks for coming!"]) +
-                             (" It's an emergency, please go as fast as you can!" if mood.get("emergency") else
+                             (" Please hurry, get us away from here, it's coming!" if mood.get("evacuee") else
+                              " It's an emergency, please go as fast as you can!" if mood.get("emergency") else
                               " I'm late, but go easy on the bumps, this box is fragile!" if mood.get("hurry") and mood.get("fragile") else
                               " I'm running late, could we hurry?" if mood.get("hurry") else
                               " Careful with the bumps, I've got something fragile." if mood.get("fragile") else
@@ -614,7 +708,17 @@ class Rides:
                 elif r["jolts"] in ((3, 6) if careful else (4, 8)):
                     self.say(random.choice(["Easy on the brakes…", "Careful!", "Ow, my coffee!"]), "warn")
             lim = m.get("limit")
-            if mood.get("emergency"):
+            if mood.get("evacuee"):
+                hz = self.horror
+                lvl = hz.level if (hz and hz.on) else 0
+                if lvl >= 3:
+                    r["_danger"] = r.get("_danger", 0) + 0.1
+                r["_slow"] = r.get("_slow", 0) + 0.1 if (speed < 3 and lvl >= 1) else 0
+                if r["_slow"] > 8 and now - r.get("_nag_at", 0) > 30:
+                    r["_nag_at"] = now
+                    self.say(random.choice(["Why are we stopping?! Go!", "Don't stop, please!", "Move, move, move!"]), "bad")
+                r["_over"] = 0
+            elif mood.get("emergency"):
                 r["_slow"] = r.get("_slow", 0) + 0.1 if speed < 3 else 0
                 if r["_slow"] > 20 and now - r.get("_nag_at", 0) > 60 and r.get("_nags", 0) < 3:
                     r["_nag_at"] = now; r["_nags"] = r.get("_nags", 0) + 1
@@ -683,10 +787,13 @@ class Rides:
                                      strict="emergency" if mood.get("emergency") else bool(mood.get("hurry"))),
             "smooth": max(1, round(5 - JOLT_COST * max(0, r["jolts"] - JOLTS_FREE)
                                    * (1.5 if mood.get("gentle") or mood.get("fragile") else 1) - 1.5 * r["crash"])),
-            "safety": max(1, round(5 - r["speeding_s"] / SPEEDING_STAR_S - 1.5 * r["crash"])),
+            "safety": max(1, round(5 - r["speeding_s"] / SPEEDING_STAR_S - 1.5 * r["crash"]
+                                   - r.get("_danger", 0) / 15)),
         }
         weights = {"pickup": 0.2, "trip": 0.3, "smooth": 0.25, "safety": 0.25}
-        if mood.get("emergency"):                   # getting there fast is what matters
+        if mood.get("evacuee"):                     # how close it got matters most
+            weights = {"pickup": 0.15, "trip": 0.35, "smooth": 0.05, "safety": 0.45}
+        elif mood.get("emergency"):                 # getting there fast is what matters
             weights = {"pickup": 0.2, "trip": 0.7, "smooth": 0.05, "safety": 0.05}
         stars = max(1, min(5, round(sum(sub[k] * w for k, w in weights.items()))))
         if mood.get("medical"):                     # got there: that's all that counts (4 at least, 5 if quick)
@@ -703,10 +810,14 @@ class Rides:
             "smooth": ("I think something broke in the box." if mood.get("fragile") else
                        "I feel sick. That was rough." if mood.get("gentle") else "Hold on! Rough driving.",
                        "A few jerky stops." if not mood.get("fragile") else "A bit bumpy for my stuff."),
-            "safety": ("You were flying! I didn't feel safe.", "A bit fast in places."),
+            "safety": (("It was right behind us the whole way…", "It got a bit too close.") if mood.get("evacuee") else
+                       ("You were flying! I didn't feel safe.", "A bit fast in places.")),
         }
         worst = min(sub, key=sub.get)
-        if stars == 5 and mood.get("emergency"):
+        if stars == 5 and mood.get("evacuee"):
+            comment = random.choice(["We made it. I thought it had us.", "Thank you. Thank you for not stopping.",
+                                     "I can't believe we got away."])
+        elif stars == 5 and mood.get("emergency"):
             comment = random.choice(["You got me there in time. Thank you so much!", "Made it! You're a lifesaver.",
                                      "That was incredible driving, thank you!"])
         elif stars == 5:
@@ -741,7 +852,11 @@ class Rides:
                      "stars": stars, "comment": comment, "sub": sub,
                      "pickup_time": mmss(pickup_s), "pickup_expect": mmss(r.get("pickup_est", 0)),
                      "trip_time": mmss(trip_s), "trip_expect": mmss(r.get("trip_est", 0)),
-                     "jolts": r["jolts"], "crash": r["crash"], "speeding_s": round(r["speeding_s"]), "t": time.time()}
+                     "jolts": r["jolts"], "crash": r["crash"], "speeding_s": round(r["speeding_s"]), "t": time.time(),
+                     "danger_s": round(r.get("_danger", 0))}
+        if mood.get("evacuee") and self.horror:
+            self.horror.heat += 0.15                       # every one saved makes it bolder
+            self._fairy("saved", force=True)
         self.note("ok", f"Dropped {r['name']}: ${pay:.2f} · {'★' * stars} \"{comment}\"")
         self.send([{"cmd": "notify", "text": f"{r['name']}: “{comment}”  {'★' * stars}  ${pay:.2f}", "secs": 7}])
         if self.pose and r.get("avatar"):
@@ -769,6 +884,7 @@ class Rides:
             cur["emergency"] = "medical" if r["mood"].get("medical") else bool(r["mood"].get("emergency"))
             cur["party"] = [w["avatar"] for w in r.get("party", []) if w.get("avatar")]
             cur["note"] = r["mood"].get("note")
+            cur["evacuee"] = bool(r["mood"].get("evacuee"))
             cur["left_s"] = max(0, round(OFFER_S - (time.time() - r["offered_at"]))) if self.state == "offered" else None
             cur["dist"] = round(dist_m(me, (target["lat"], target["lon"]))) if me else None
             cur["jolts"], cur["crash"] = r["jolts"], r["crash"]
@@ -787,7 +903,8 @@ class Rides:
             "cancelled": sum(1 for x in h if x.get("cancelled"))}
         ss = self.session
         live = ss and {"mins": round((time.time() - ss["start"]) / 60), "earned": ss["earned"], "trips": ss["trips"]}
-        return {"state": self.state, "req": cur, "last": self.last, "events": self.events[-8:], "me": me,
+        return {"horror": self.horror.view() if self.horror else {"on": False},
+                "state": self.state, "req": cur, "last": self.last, "events": self.events[-8:], "me": me,
                 "session": live, "summary": self.summary,
                 "riders": [x["avatar"] for x in self.custom],
                 "today": {"earned": self.stats["earned"], "trips": self.stats["trips"]},
