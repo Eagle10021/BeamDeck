@@ -10,6 +10,7 @@
 <script src="maplibre/maplibre-gl.js"></script>
 <script src="m3color.js"></script>
 <link rel="stylesheet" href="freight.css">
+<link rel="stylesheet" href="coach.css">
 <link rel="icon" href="icon.svg">
 <meta name="theme-color" content="#0c0e17">
 <meta name="mobile-web-app-capable" content="yes">
@@ -300,6 +301,7 @@
   .music .clock { flex: none; font-size: 20px; font-weight: 700; padding: 0 6px 0 4px; }
   .music .prog { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--accent); width: 0; transition: width .9s linear; }
   .music button.spk.on { color: var(--accent); }
+  .music button.muted { color: #ff5d6c; }
   .voicebox { position: fixed; right: 26px; bottom: 96px; z-index: 30; width: 380px; display: none; background: var(--panel2);
     border: 1px solid var(--line); border-radius: 16px; padding: 18px; box-shadow: 0 12px 40px rgba(0,0,0,.5); }
   .voicebox.on { display: block; }
@@ -398,6 +400,7 @@
   <button class="pp" data-c="playpause" id="mPP" aria-label="Play or pause"><svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor" aria-hidden="true"><g id="mPlay"><path d="M7 4.5v15l12.5-7.5z"/></g><g id="mPause" style="display:none"><path d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z"/></g></svg></button>
   <button data-c="next" aria-label="Next"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true"><path d="M15.5 5H18v14h-2.5zM4 5v14l10.5-7z"/></svg></button>
   <button class="vol jobsbtn" id="jobsBtn" aria-label="Jobs and payday" style="display:none"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3 13h18"/></svg></button>
+  <button class="vol" id="muteBtn" aria-label="Mute the voice" title="Voice on/off (directions, riders, stops)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/><g id="muteOn"><path d="M16 9l5 6M21 9l-5 6"/></g><g id="muteOff" style="display:none"><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/></g></svg></button>
   <button class="vol spk" id="spkBtn" aria-label="Announcements"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 9.5h8M8 12.5h5"/></svg></button>
   <button class="vol" id="headBtn" aria-label="Head tracking" title="Head tracking: turn the view with your head"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="9" r="4.2"/><path d="M4.5 21c.6-4 3.6-6 7.5-6s6.9 2 7.5 6"/></svg></button>
   <button class="vol" id="headCenterBtn" aria-label="Recenter head tracking" title="Recenter the head tracking where you sit now (Alt+C)" style="display:none"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="6.5"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4"/></svg></button>
@@ -441,7 +444,7 @@
   <button class="go" id="rsDone" style="width:100%">Done</button>
 </div></div>
 
-<div class="modes" id="modes"><button data-m="bus" class="on">🚌 Bus</button><button data-m="rides">🚗 Rides</button><button data-m="freight">🚚 Freight</button></div>
+<div class="modes" id="modes"><button data-m="bus" class="on">🚌 Bus</button><button data-m="rides">🚗 Rides</button><button data-m="coach">🚍 Coach</button><button data-m="freight">🚚 Freight</button></div>
 
 <!-- ============ RIDES ============ -->
 <section class="view" id="rides">
@@ -492,6 +495,35 @@
       </div>
   </div>
 </section>
+
+<!-- ============ COACH: intercity lines with timed stops ============ -->
+<section class="view" id="coach">
+  <div class="card cbar"><h1>Coach</h1><span class="muted" id="cSub">Intercity lines along the 401 and 416, with timed stops</span>
+    <div class="ckpi"><b id="cPay">$0.00</b><span>This trip</span></div></div>
+  <div class="cplan" id="cPlan">
+    <div class="card ccol"><h2>Line</h2><div class="fscroll" id="cLines"></div></div>
+    <div class="card ccol"><h2>Trip</h2>
+      <div class="toggle" id="cDir"></div>
+      <label class="clab">Departure<select id="cDep"></select></label>
+      <label class="clab">Time at each stop<div class="toggle" id="cLen"><button data-v="short">Short</button><button data-v="normal" class="on">Normal</button><button data-v="long">Long</button></div></label>
+      <div class="hint" id="cLenHint"></div>
+      <div class="toggle" id="cGo"><button data-v="1" class="on">Teleport to the first stop</button><button data-v="0">Drive there myself</button></div>
+      <button class="go" id="cStart">Start trip</button>
+      <div class="hint" id="cHint"></div></div>
+    <div class="card ccol"><h2 id="cStopsTitle">Stops</h2><div class="fscroll"><ol class="ctl" id="cPreview"></ol></div></div>
+  </div>
+  <div class="cdrive" id="cDrive">
+    <div class="card cmain" id="cMain"></div>
+    <div class="card mapbox"><div id="cMap" style="height:100%"></div><button class="recenter" id="cRecenter">◎ Follow</button></div>
+    <div class="card ccol"><h2>Stops</h2><div class="fscroll"><ol class="ctl" id="cStops"></ol></div></div>
+    <div class="cctrl">
+      <button data-c="doors" id="cDoors">Doors</button><button data-c="hazards">Hazards</button>
+      <button data-c="resync">Resync game</button><button data-c="goto">Teleport to the stop</button>
+      <button class="end" id="cEnd">End trip</button></div>
+    <div class="card log" id="cLog"></div>
+  </div>
+</section>
+<div class="summary" id="cSummary"><div class="card"></div></div>
 
 <!-- ============ FREIGHT ============ -->
 <section class="view" id="freight">
@@ -1141,7 +1173,7 @@ async function updateRoute(v) {
     if (String(r.version) !== String(v)) return;
     routeVer = v;
     routeShown = (r.points || []).length > 1;
-    [rMap, bMap, window.fMap].forEach(mp => mp && mp.route(r.points));
+    [rMap, bMap, window.fMap, window.cMap].forEach(mp => mp && mp.route(r.points));
   } catch {} finally { routeBusy = false; }
 }
 $("busView").onclick = e => {
@@ -1161,6 +1193,7 @@ function setMode(m, share = true) {
   document.querySelectorAll("#modes button").forEach(b => b.classList.toggle("on", b.dataset.m === m));
   if (m === "rides") { show("rides"); setTimeout(() => rMap && rMap.resize(), 50); }
   else if (m === "freight") { show("freight"); if (window.fOnShow) fOnShow(); }
+  else if (m === "coach") { show("coach"); if (window.cOnShow) cOnShow(); }
   else show(lastShift && lastShift.state !== "done" ? "drive" : "pick");
 }
 $("modes").onclick = e => { const b = e.target.closest("button"); if (b) setMode(b.dataset.m); };
@@ -1351,6 +1384,8 @@ const rideTags = q => {
   if (q.emergency) t.push(`<span class="tag emg">${q.emergency === "medical" ? "Medical emergency" : "Emergency"}</span>`);
   if (q.kind === "airport") t.push(`<span class="tag air">Airport run</span>`);
   if (q.kind === "long") t.push(`<span class="tag long">Long trip</span>`);
+  if (q.kind === "intercity") t.push(`<span class="tag long">Long distance${q.town ? " · " + esc(q.town) : ""}</span>`);
+  if (q.class) t.push(`<span class="tag long">${esc(q.class.label)} fare ×${q.class.mult}</span>`);
   if (q.surge_why === "late night") t.push(`<span class="tag night">Late night</span>`);
   if (q.changed) t.push(`<span class="tag chg">Destination changed</span>`);
   return t.length ? `<div>${t.join("")}</div>` : "";
@@ -1387,7 +1422,13 @@ function renderRides(r, g) {
   const q = r.req, M = $("rMain");
   let side = "";
   if (!g.connected) M.innerHTML = `<div class="big1">Game not connected</div><div class="big2">Start BeamNG and load BeamNG.Earth's world.</div>`;
-  else if (r.state === "offline") M.innerHTML = `<div class="big1">You're offline</div><div class="big2">Go online to get ride requests from real places around you. Any car works.</div>`;
+  else if (r.state === "offline") {
+    M.innerHTML = `<div class="big1">You're offline</div><div class="big2">Go online to get ride requests from real places around you. Any car works.</div>
+      <div class="hint" style="margin-top:18px">Long-distance rides (to another town on the Ottawa–Toronto corridor)</div>
+      <div class="toggle" id="rIc" style="margin-top:8px;max-width:420px">${["off", "sometimes", "often"].map(v =>
+        `<button data-v="${v}" class="${(r.intercity || "sometimes") === v ? "on" : ""}">${v[0].toUpperCase() + v.slice(1)}</button>`).join("")}</div>`;
+    $("rIc").onclick = e => { const b = e.target.closest("button"); if (b) api("api/rides", {action: "intercity", level: b.dataset.v}); };
+  }
   else if (r.state === "online") M.innerHTML = `<div class="pulse">🚗</div><div class="big1" style="text-align:center">${hor ? "Finding evacuees…" : "Finding riders…"}</div>
       <div class="big2" style="text-align:center">${r.places ? r.places + " places nearby" : "Looking up places round you…"}</div>
       ${r.session ? `<div class="big2" style="text-align:center;margin-top:10px">Online ${fmtMins(r.session.mins)} · ${r.session.trips} ride${r.session.trips === 1 ? "" : "s"} · ${money(r.session.earned)}</div>` : ""}`;
@@ -1403,7 +1444,7 @@ function renderRides(r, g) {
         <div style="text-align:right"><div class="fare">${money(q.fare)}</div>${q.surge > 1 ? `<div class="surge">⚡ ${q.surge}× ${esc(q.surge_why || "busy")}</div>` : ""}</div>
       </div>
       ${rideTags(q)}
-      <div class="big2">${q.km} km · ~${q.mins} min trip · pickup ${q.pickup_m >= 1000 ? (q.pickup_m / 1000).toFixed(1) + " km" : q.pickup_m + " m"} away</div>
+      <div class="big2">${q.km} km · ~${fmtMins(q.mins)} trip · pickup ${q.pickup_m >= 1000 ? (q.pickup_m / 1000).toFixed(1) + " km" : q.pickup_m + " m"} away</div>
       ${q.note ? `<div class="note">💬 ${esc(q.note)}</div>` : ""}
       <div class="reqrow"><span class="dot p"></span><div>${esc(q.pickup.name)}<small>${esc(q.pickup.cat)}</small></div>
         <span class="dot d"></span><div>${esc(q.dest.name)}<small>${esc(q.dest.cat)}</small></div></div>
@@ -1465,6 +1506,7 @@ async function tick() {
     render(st);
     renderRides(st.rides, st.game);
     if (window.renderFreight) renderFreight(st);
+    if (window.renderCoach) renderCoach(st);
     const g = st.game; lastGame = g;
     if (g.connected && !!g.flat !== mapFlat) {          // switched between BeamNG.Earth and a regular map
       mapFlat = !!g.flat; placedReset(); allMaps.forEach(x => x.applyStyle());
@@ -1476,6 +1518,7 @@ async function tick() {
     if (bMap) bMap.turn(st.nav);
     if (bMap) bMap.hud(g, st.shift && st.shift.next[0] ? "Next stop: " + st.shift.next[0].name : null);
     if (g.connected) updateRoute(g.routeVersion);
+    rideAcceptReload(st.rides && st.rides.state);
     // rides: pickup / drop-off pins
     const q = st.rides && st.rides.req;
     // The route's flag already marks the current target at the roadside, so a pin for the same place (at the
@@ -1522,6 +1565,19 @@ function checkPage(v) {
   $("updating").classList.add("on");
   pageV = v;
   setTimeout(() => location.reload(), 1200);
+}
+
+// ---------- a ride was just accepted (here or on Android Auto): reload so the map draws the new route ----------
+// The pickup route arrives from the game a moment after the accept, so the reload waits for it.
+let rideStatePrev = null, rideReloadT = null;
+function rideAcceptReload(s) {
+  const prev = rideStatePrev; rideStatePrev = s || null;
+  if (rideReloadT || !(s === "to_pickup" && (prev === "offered" || prev === "online"))) return;
+  rideReloadT = setTimeout(() => {
+    const el = document.activeElement;
+    if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT")) { rideReloadT = null; return; }
+    location.reload();
+  }, 2500);
 }
 
 // ---------- announcements, spoken by the tablet (Web Speech) ----------
@@ -1616,7 +1672,16 @@ function applyPrefs(p, sp) {
   $("vHint").textContent = !p.speechOn ? "Speech is off." : `Speaking on ${SPEAK_NAMES[to]}.` +
     (p.speakOn !== "auto" && p.speakOn !== to ? ` (${SPEAK_NAMES[p.speakOn]} isn't available right now.)` : "") + " Riders get their own voices.";
   $("spkBtn").classList.toggle("on", p.speechOn);
+  $("muteOn").style.display = p.speechOn ? "none" : ""; $("muteOff").style.display = p.speechOn ? "" : "none";
+  $("muteBtn").setAttribute("aria-label", p.speechOn ? "Mute the voice" : "Unmute the voice");
+  $("muteBtn").classList.toggle("muted", !p.speechOn);
 }
+$("muteBtn").onclick = e => {               // one tap: all speech off / on (the same switch as Speech in the bubble's box)
+  e.stopPropagation();
+  const on = !(prefs ? prefs.speechOn : true);
+  if (!on && window.speechSynthesis) speechSynthesis.cancel();   // stop anything the tablet is saying now
+  setPrefs({speechOn: on});
+};
 $("spkBtn").onclick = e => { e.stopPropagation(); $("voiceBox").classList.toggle("on"); };
 // head tracking has a page of its own, reached from the music bar in every mode
 const openHead = () => { show("head"); if (window.headOnShow) headOnShow(); };
@@ -1829,6 +1894,7 @@ keepAwake();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 </script>
 <script src="freight.js"></script>
+<script src="coach.js"></script>
 <script src="headfilter.js"></script>
 <script src="head.js"></script>
 </body>

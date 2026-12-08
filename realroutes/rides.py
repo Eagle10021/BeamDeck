@@ -7,6 +7,7 @@ States: offline -> online (waiting for a request) -> offered (a request card, ac
 """
 import json, math, os, random, re, time
 import people
+import freight_data
 from horror import gclock, PAUSED
 import taste
 
@@ -29,6 +30,17 @@ SPEEDING_STAR_S = 45               # seconds of real speeding per star off the s
 BASE, PER_KM, PER_MIN, MIN_FARE = 2.50, 1.15, 0.32, 6.00
 LONG_CHANCE, LONG_MIN, LONG_MAX = 0.12, 9000, 20000   # long trips: across town, paid a little extra
 LONG_BONUS, AIRPORT_BONUS = 1.15, 6.00
+# long-distance (intercity) trips: from round here to another town along the Ottawa - Toronto corridor (the towns
+# BeamNG.Earth has baked), paid by the kilometre like a long-distance car service. How often they come is a setting.
+INTERCITY_MIN, INTERCITY_MAX = 25_000, 460_000          # metres, straight line
+INTERCITY_NEAR = 60_000                                 # the driver must be this close to a corridor town to get them
+INTERCITY_CHANCE = {"off": 0.0, "sometimes": 0.12, "often": 0.35}
+IC_BASE, IC_PER_KM, IC_PER_MIN, IC_MIN = 6.00, 0.95, 0.18, 35.00
+IC_RELAX = {"jolt": 1.4, "jolts_free": 10, "jolt_cost": 0.15, "speeding_kmh": 40, "speeding_star_s": 180, "time": 1.35}
+# long-distance riders settle in for the drive: harder braking, a few bumps, highway speed and a slower trip all bother them far less
+IC_ROAD = 1.22                                          # road distance / straight line along the 401 and 416
+IC_KMH = 88                                             # average speed for the estimate (highway, with the town ends)
+IC_CATS = ["group:transit", "group:lodging", "group:culture", "group:food", "group:shop", "group:education", "group:health"]
 AIRPORT = re.compile(r"\b(airport|aéroport|airfield)\b", re.I)
 NIGHT_HOURS = (22, 23, 0, 1, 2, 3)                     # late-night surge (bars closing, last trains gone)
 CHANGE_CHANCE = 0.08                                    # riders who change their mind on the way
@@ -113,6 +125,8 @@ class Rides:
         self._far_by = {}
         self._fail_noted = 0
         self.horror = None                   # horror.Horror, set by the helper
+        self.town_places = {}                # intercity: places in other towns (cached lookups), by town name
+        self._towns_at = None
 
     # ---- riders: the player's own people (pictures in the avatar folder: added in the console, or made by
     # make_avatars.py) and the built-in generic people (people.py) ----
@@ -199,6 +213,21 @@ class Rides:
     def people_info(self):
         return {"custom": [{"name": p["name"], "avatar": p["avatar"], "credit": p["credit"]} for p in self.custom],
                 "generic": len(self.generic), "pool": self.stats.get("pool", "mixed")}
+
+    def set_intercity(self, level):
+        if level in INTERCITY_CHANCE:
+            self.stats["intercity"] = level
+            self._save()
+
+    def intercity(self):
+        return self.stats.get("intercity", "sometimes")
+
+    def _towns(self, me):
+        """Corridor towns a long-distance rider might head for from here: none unless the driver is on the corridor."""
+        hubs = [h for h in freight_data.HUB.values() if "corridor" in h["tags"]]
+        if not hubs or min(dist_m(me, (h["lat"], h["lon"])) for h in hubs) > INTERCITY_NEAR:
+            return []
+        return [h for h in hubs if INTERCITY_MIN < dist_m(me, (h["lat"], h["lon"])) < INTERCITY_MAX]
 
     def set_profile(self, body):
         p = self.stats["profile"]
@@ -350,6 +379,9 @@ class Rides:
                 and (p.get("confidence") is None or p["confidence"] >= 0.6)]
         if purpose == "near":
             self.places = good
+        elif purpose.startswith("town:"):
+            if good:
+                self.town_places[purpose[5:]] = good
         else:
             # several far lookups (one per direction): keep them all, newest answer for each spot
             self._far_by[purpose] = good
@@ -508,7 +540,22 @@ class Rides:
         airports = [p for p in pool if AIRPORT.search(p.get("name") or "") or "airport" in (p.get("category") or "")]
         longs = [p for p in pool if LONG_MIN < dist_m(pp, (p["lat"], p["lon"])) < LONG_MAX]
         dests = []
-        if airports and random.random() < 0.06:
+        town = None
+        if not hz and random.random() < INTERCITY_CHANCE.get(self.intercity(), 0):
+            towns = self._towns(pp)
+            if towns:
+                town = random.choice(towns)
+                spots = [p for p in self.town_places.get(town["name"], [])
+                         if dist_m((town["lat"], town["lon"]), (p["lat"], p["lon"])) < 4000]
+                if spots:
+                    p = random.choice(spots)
+                    dests, kind = [p | {"name": f"{p['name']}, {town['name']}"}], "intercity"
+                else:                                   # nothing cached there: the middle of town
+                    dests, kind = [{"name": f"Downtown {town['name']}", "lat": town["lat"], "lon": town["lon"],
+                                    "category": "town"}], "intercity"
+        if dests:
+            pass
+        elif airports and random.random() < 0.06:
             dests, kind = airports, "airport"
         elif longs and random.random() < LONG_CHANCE:
             dests, kind = longs, "long"
@@ -523,6 +570,8 @@ class Rides:
             return False
         dest = random.choice(dests)
         mood = random.choices([m for m, _ in MOODS], weights=[w for _, w in MOODS])[0] or {}
+        if kind == "intercity":                  # settled in for a long drive: no rush, no fragile parcel, not fussy
+            mood = {"tip": mood.get("tip", 1.0)}
         if mood.get("emergency"):
             # usually a hospital, when one is known nearby; otherwise somewhere they urgently have to be
             care = [p for p in pool if (HOSPITAL.search(p.get("name") or "") or p.get("category") in ("hospital", "health"))
@@ -539,15 +588,29 @@ class Rides:
             if away or safe:
                 dest, kind = away or safe[0], "evacuation"
             mood = {"note": "Evacuee: it is out there, get them to safety", "hurry": True, "evacuee": True, "tip": 1.4}
-        km = dist_m(pp, (dest["lat"], dest["lon"])) * 1.3 / 1000
-        mins = km / 32 * 60 + 2                  # ~32 km/h in town, plus lights
+        if kind == "intercity":
+            km = dist_m(pp, (dest["lat"], dest["lon"])) * IC_ROAD / 1000
+            mins = km / IC_KMH * 60 + 8              # highway most of the way, town streets at both ends
+        else:
+            km = dist_m(pp, (dest["lat"], dest["lon"])) * 1.3 / 1000
+            mins = km / 32 * 60 + 2                  # ~32 km/h in town, plus lights
+        cls = None
         hour = time.localtime().tm_hour
         surge, surge_why = 1.0, None
         if hour in (7, 8, 16, 17) and random.random() < 0.4:
             surge, surge_why = 1.4, "busy"
         elif hour in NIGHT_HOURS and random.random() < 0.55:
             surge, surge_why = random.choice((1.3, 1.5, 1.8)), "late night"
-        fare = max(MIN_FARE, (BASE + PER_KM * km + PER_MIN * mins) * surge)
+        if kind == "intercity":
+            surge = 1.0 if surge_why == "busy" else surge
+            surge_why = None if surge == 1.0 else surge_why
+            fare = max(IC_MIN, (IC_BASE + IC_PER_KM * km + IC_PER_MIN * mins) * surge)
+            cls = taste.car_class(self.car)
+            if cls:                              # a nicer car for a long drive: they pay for the comfort
+                lux_label, lux_mult = taste.CLASS_BONUS[cls]
+                fare *= lux_mult
+        else:
+            fare = max(MIN_FARE, (BASE + PER_KM * km + PER_MIN * mins) * surge)
         if mood.get("emergency"):
             fare *= EMERGENCY_BONUS
         if mood.get("evacuee"):
@@ -570,8 +633,10 @@ class Rides:
                     "pickup": {k: pick[k] for k in ("name", "lat", "lon")} | {"cat": pretty_cat(pick.get("category"))},
                     "dest": {k: dest[k] for k in ("name", "lat", "lon")} | {"cat": pretty_cat(dest.get("category"))},
                     "km": round(km, 1), "mins": round(mins), "fare": round(fare, 2), "surge": surge,
-                    "surge_why": surge_why, "kind": kind,
-                    "change_at": random.uniform(0.3, 0.6) if random.random() < CHANGE_CHANCE and not mood.get("emergency") else None,
+                    "surge_why": surge_why, "kind": kind, "town": town["name"] if kind == "intercity" else None,
+                    "class": {"label": lux_label, "mult": lux_mult} if kind == "intercity" and cls else None,
+                    "change_at": random.uniform(0.3, 0.6) if random.random() < CHANGE_CHANCE and not mood.get("emergency")
+                    and kind != "intercity" else None,
                     "pickup_m": round(dist_m(me, pp)), "mood": mood, "offered_at": gclock(),
                     "jolts": 0, "crash": 0, "speeding_s": 0.0,
                     "board_left": random.uniform(*BOARD_S) + mood.get("board", 0) + 3 * (len(party) - 1)}
@@ -659,6 +724,13 @@ class Rides:
                 la = me[0] + d * math.cos(math.radians(bearing)) / 110574
                 lo = me[1] + d * math.sin(math.radians(bearing)) / (111320 * math.cos(math.radians(me[0])))
                 self.ask_places(la, lo, 1500, DEST_CATS, f"far{k}")
+            # intercity: a few other towns' places from BeamNG.Earth's cache (no download: those areas are baked)
+            if self.intercity() != "off" and (self._towns_at is None or dist_m(me, self._towns_at) > 15000):
+                self._towns_at = me
+                towns = self._towns(me)
+                for h in random.sample(towns, min(5, len(towns))):
+                    if h["name"] not in self.town_places:
+                        self.ask_places(h["lat"], h["lon"], 2500, IC_CATS, "town:" + h["name"], cached=True)
         if self.state == "online" and now >= self.next_req_at:
             if not self._make_request():
                 self.next_req_at = now + 5       # places not in yet
@@ -717,8 +789,9 @@ class Rides:
             g = math.hypot(m.get("gx", 0), m.get("gy", 0))
             mood = r["mood"]
             careful = mood.get("gentle") or mood.get("fragile")
+            ic = r.get("kind") == "intercity"
             minds_rough = careful or not mood.get("hurry")      # in a hurry: hard braking and corners are fine
-            jolt_at = JOLT_GENTLE if careful else JOLT
+            jolt_at = JOLT * IC_RELAX["jolt"] if ic else JOLT_GENTLE if careful else JOLT
             r["_g_run"] = r.get("_g_run", 0) + 1 if (g > jolt_at and minds_rough) else 0
             r["_c_run"] = r.get("_c_run", 0) + 1 if g > CRASH_HELD else 0
             if (g > CRASH or r["_c_run"] >= 2) and now - r.get("_g_at", 0) > 3:
@@ -729,7 +802,7 @@ class Rides:
                 if mood.get("fragile") and r["jolts"] in (2, 4):
                     self.say(random.choice(["Careful, that's fragile!", "Mind the box, please!",
                                             "I heard something shift back there…"]), "warn")
-                elif r["jolts"] in ((3, 6) if careful else (4, 8)):
+                elif r["jolts"] in ((3, 6) if careful else (10, 16) if ic else (4, 8)):
                     self.say(random.choice(["Easy on the brakes…", "Careful!", "Ow, my coffee!"]), "warn")
             lim = m.get("limit")
             if mood.get("evacuee"):
@@ -749,11 +822,11 @@ class Rides:
                     self.say(random.choice(["Please, we have to keep moving!", "Can we go another way? Hurry!",
                                             "Come on, come on…"]), "warn")
                 r["_over"] = 0
-            elif lim and speed * 3.6 > lim * 3.6 + SPEEDING_KMH:
+            elif lim and speed * 3.6 > lim * 3.6 + (IC_RELAX["speeding_kmh"] if ic else SPEEDING_KMH):
                 r["_over"] = r.get("_over", 0) + 0.1
                 if r["_over"] > SPEEDING_GRACE_S:
                     r["speeding_s"] += 0.1
-                    if r["speeding_s"] > 3 and not r.get("_said_fast"):
+                    if r["speeding_s"] > (20 if ic else 3) and not r.get("_said_fast"):
                         r["_said_fast"] = True
                         self.say(random.choice(["Bit fast, no?", "Whoa, what's the speed limit here?",
                                                 "We're not in a race, you know."]), "warn")
@@ -791,8 +864,8 @@ class Rides:
         self.send([{"cmd": "gpsTo", "lat": new["lat"], "lon": new["lon"], "name": "Drop-off: " + new["name"]}])
 
     @staticmethod
-    def _time_score(actual, expected, strict=False):
-        ratio = actual / max(30.0, expected)
+    def _time_score(actual, expected, strict=False, relax=1.0):
+        ratio = actual / max(30.0, expected) / relax
         # stars lost as the time runs over the estimate: 30% over is still on time (traffic, lights, a missed turn);
         # strict = in a hurry, "emergency" = every minute counts
         steps = {False: (1.3, 1.7, 2.2, 3.0), True: (1.1, 1.35, 1.7, 2.2),
@@ -805,13 +878,16 @@ class Rides:
         trip_s = gclock() - r["start_at"]
         pickup_s = r.get("pickup_s", 0)
         mood = r["mood"]
+        ic = r.get("kind") == "intercity"
         sub = {
             "pickup": self._time_score(pickup_s, r.get("pickup_est", 120)),
             "trip": self._time_score(trip_s, r.get("trip_est", r["mins"] * 60),
-                                     strict="emergency" if mood.get("emergency") else bool(mood.get("hurry"))),
-            "smooth": max(1, round(5 - JOLT_COST * max(0, r["jolts"] - JOLTS_FREE)
+                                     strict="emergency" if mood.get("emergency") else bool(mood.get("hurry")),
+                                     relax=IC_RELAX["time"] if ic else 1.0),
+            "smooth": max(1, round(5 - (IC_RELAX["jolt_cost"] if ic else JOLT_COST)
+                                   * max(0, r["jolts"] - (IC_RELAX["jolts_free"] if ic else JOLTS_FREE))
                                    * (1.5 if mood.get("gentle") or mood.get("fragile") else 1) - 1.5 * r["crash"])),
-            "safety": max(1, round(5 - r["speeding_s"] / SPEEDING_STAR_S - 1.5 * r["crash"]
+            "safety": max(1, round(5 - r["speeding_s"] / (IC_RELAX["speeding_star_s"] if ic else SPEEDING_STAR_S) - 1.5 * r["crash"]
                                    - r.get("_danger", 0) / 15)),
         }
         weights = {"pickup": 0.2, "trip": 0.3, "smooth": 0.25, "safety": 0.25}
@@ -909,6 +985,7 @@ class Rides:
             cur = {k: r[k] for k in ("name", "rating", "pickup", "dest", "km", "mins", "fare", "surge", "pickup_m",
                                      "avatar", "credit", "rides", "since")}
             cur["surge_why"], cur["kind"], cur["changed"] = r.get("surge_why"), r.get("kind"), bool(r.get("changed"))
+            cur["town"] = r.get("town")
             cur["emergency"] = "medical" if r["mood"].get("medical") else bool(r["mood"].get("emergency"))
             cur["party"] = [w["avatar"] for w in r.get("party", []) if w.get("avatar")]
             cur["note"] = r["mood"].get("note")
@@ -938,4 +1015,5 @@ class Rides:
                 "today": {"earned": self.stats["earned"], "trips": self.stats["trips"]},
                 "rating": round(sum(rt) / len(rt), 2) if rt else None,
                 "places": len(self.places), "speed": round((self.pose or {}).get("speed", 0) * 3.6),
+                "intercity": self.intercity(),
                 "limit": (self.pose or {}).get("limit")}

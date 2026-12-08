@@ -11,7 +11,26 @@ import random
 SUPER = ("bolide", "scintilla", "supercar", "hypercar")
 SPORTY = ("sbr", "vivace", "bastion", "barstow", "burnside", "wendover", "sunburst_sport", " gt", "_gt", "turbo", "sport", "coupe",
           "rally", "race", "drift", "muscle", "roadster", "cabrio", "miramar")
+# models and configuration words that mark a luxury car (premium saloons, limousines, grand tourers)
+LUXURY = ("etk800", "etkc", "etki", "etk 800", "k-series", "limo", "luxury", "luxe", "premium", "executive", "royal", "landau",
+          "prestige", "signature", "platinum")
+# long-distance riders pay more for a nicer car: (label, fare multiplier)
+CLASS_BONUS = {"super": ("Supercar", 1.6), "luxury": ("Luxury", 1.45), "sport": ("Sports car", 1.3)}
 FAMILIES = ["red", "orange", "yellow", "green", "blue", "purple", "pink", "black", "white", "grey", "brown"]
+
+
+def car_class(car):
+    """'super', 'luxury', 'sport' or None for the player's car (the game's "car" message: model, name, type, cfg)."""
+    if not car:
+        return None
+    kind = " ".join(str(car.get(k) or "") for k in ("model", "name", "type", "cfg")).lower()
+    if any(w in kind for w in SUPER):
+        return "super"
+    if any(w in kind for w in LUXURY):
+        return "luxury"
+    if any(w in kind for w in SPORTY):
+        return "sport"
+    return None
 
 
 def colour_name(rgb):

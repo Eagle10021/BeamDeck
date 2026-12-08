@@ -550,7 +550,9 @@ class Helper:
         import sys
         if HERE not in sys.path:
             sys.path.insert(0, HERE)
-        import rides, people, nav, freight, freight_mp, horror
+        import rides, people, nav, freight, freight_mp, horror, coach
+        self.coachmod = coach
+        self.coach = None                                   # an intercity coach trip (coach.py), like a bus shift
         self.people = people
         self.nav = nav.Nav()                                # turn-by-turn on the planned GPS route, for every client
         self._nav_t = 0
@@ -701,7 +703,7 @@ class Helper:
             self.stock = None
 
     def page_version(self):
-        files = [os.path.join(HERE, f) for f in ("console.html", "freight.js", "freight.css", "head.js", "headfilter.js")]
+        files = [os.path.join(HERE, f) for f in ("console.html", "freight.js", "freight.css", "coach.js", "coach.css", "head.js", "headfilter.js")]
         mt = max(os.path.getmtime(f) for f in files)
         if mt != self._page[0]:
             import hashlib
@@ -774,7 +776,11 @@ class Helper:
                         for words in self.nav.update(m.get("lat"), m.get("lon"), m.get("speed", 0),
                                                      quiet_arrive=self.shift_running()):
                             self.announce(words, "nav")
-                    if self.shift:
+                    if self.coach:
+                        self.send(self.coach.update(m))
+                        if self.coach.finished:
+                            self._record_coach(self.coach)
+                    elif self.shift:
                         self.send(self.shift.update(m["lat"], m["lon"], m.get("speed", 0), bool(m.get("doors")),
                                                     m.get("gx", 0), m.get("gy", 0)))
                         if self.shift.finished:
@@ -800,6 +806,8 @@ class Helper:
                     self.route = {"version": m.get("version"), "points": m.get("points") or [],
                                   "dist": m.get("dist"), "dur": m.get("dur"), "steps": m.get("steps") or []}
                     self.rides.on_route(self.route)
+                    if self.coach:
+                        self.coach.on_route(self.route)
                     self.freight.on_route(self.route)
                     self.nav.set_route(self.route)
                 elif m.get("type") == "hello":
@@ -818,7 +826,9 @@ class Helper:
                         self._load_stock(m["buslines"])
                     elif self.flat:
                         self.stock = None
-                    if self.shift and self.shift.state != "done":  # game restarted mid-shift: show it again
+                    if self.coach and self.coach.state != "done":  # game restarted mid-trip: show it again
+                        self.send([self.coach.line_cmd(), self.coach.gps_cmd(), self.coach.markers_cmd()])
+                    elif self.shift and self.shift.state != "done":  # game restarted mid-shift: show it again
                         self.send([self.shift.line_cmd(), self.shift.gps_cmd(), self.shift.markers_cmd()])
                     elif self.sign["mode"] != "off":
                         self._sign_send()
@@ -905,7 +915,44 @@ class Helper:
 
     # ---- bus signs without a shift ----
     def shift_running(self):
-        return bool(self.shift and self.shift.state != "done")
+        return bool((self.shift and self.shift.state != "done") or (self.coach and self.coach.state != "done"))
+
+    # ---- coach (coach.py): intercity lines with timed stops ----
+    def start_coach(self, line, rev, dep, length, go):
+        with self.lock:
+            self.rides.go_online(False)
+            if self.shift and self.shift.state != "done":
+                self._record(self.shift, early=True)
+            self.shift = None
+            if self.coach and self.coach.state != "done":
+                self._record_coach(self.coach, early=True)
+            c = self.coachmod.Coach(line, rev, dep, length)
+            c.announce, c.earn = self.announce, self.career_earn
+            self.coach = c
+            cmds = c.start_cmds()
+            self.send(cmds if go else cmds[1:])
+        log("coach", line, "rev" if rev else "fwd", hhmm(c.dep0), length)
+
+    def end_coach(self):
+        with self.lock:
+            if self.coach and self.coach.state != "done":
+                self._record_coach(self.coach, early=True)
+            self.coach = None
+            self.send([{"cmd": "markers", "stops": []}, {"cmd": "gpsClear"},
+                       {"cmd": "line", "routeID": "", "direction": "Not in Service", "routeColor": "#555555", "tasklist": []}])
+
+    def _record_coach(self, c, early=False):
+        if c.recorded:
+            return
+        c.recorded = True
+        sm = c.finished or c.summary()
+        served = sum(1 for r in c.results if "arr" in r)
+        if not served:
+            return
+        self.rides.record_bus({"t": round(time.time()), "route": c.line["id"], "headsign": c.headsign, "coach": True,
+                               "score": sm["score"], "on_time": sm["on_time_pct"], "comfort": sm["comfort"],
+                               "carried": sm["carried"] + len(c.onboard), "stops": served, "total": c.n,
+                               "pay": sm["pay"], "km": sm["km"], "early": early, "map": None})
 
     def _sign_send(self):
         g = self.sign
@@ -959,6 +1006,7 @@ class Helper:
                             "routeVersion": self.route.get("version"), "flat": self.flat, "level": self.level,
                             "lights": bool(g.get("lights"))},
                    "shift": self.shift.view() if self.shift else None,
+                   "coach": self.coach.view() if self.coach else None,
                    "rides": self.rides.view(),
                    "freight": self.freight.view(),
                    "mp": self.mp.view(),
@@ -1206,7 +1254,8 @@ class Helper:
                       "/manifest.json": ("manifest.json", "application/manifest+json"), "/sw.js": ("sw.js", "text/javascript"),
                       "/icon.svg": ("icon.svg", "image/svg+xml"), "/icon-512.png": ("icon-512.png", "image/png"),
                       "/m3color.js": ("m3color.js", "text/javascript"), "/freight.js": ("freight.js", "text/javascript"),
-                      "/freight.css": ("freight.css", "text/css"),
+                      "/freight.css": ("freight.css", "text/css"), "/coach.js": ("coach.js", "text/javascript"),
+                      "/coach.css": ("coach.css", "text/css"),
                       "/headfilter.js": ("headfilter.js", "text/javascript"), "/head.js": ("head.js", "text/javascript")}
             if path in static:
                 f, ctype = static[path]
@@ -1225,10 +1274,36 @@ class Helper:
                 return js({"seed": self.theme.get("tablet") or self.theme.get("phone"), **self.theme})
             if path == "/api/version":
                 return js({"page": self.page_version()})
+            if path == "/api/coach/lines":
+                return js({"lines": self.coachmod.catalogue(self.coachmod.STOP_LENGTH.get(qs.get("len"), 1.0))})
         elif method == "POST":
+            if path == "/api/coach":
+                act = body.get("action")
+                if act == "start":
+                    if self.freight.active():
+                        return js({"ok": False, "error": "Finish or cancel the freight job first"})
+                    if not any(ln["id"] == body.get("line") for ln in self.coachmod.LINES):
+                        return js({"ok": False, "error": "unknown line"})
+                    dep = body.get("dep") or "now"
+                    if dep != "now" and not re.fullmatch(r"\d{1,2}:\d{2}", str(dep)):
+                        return js({"ok": False, "error": "dep must be now or HH:MM"})
+                    self.start_coach(body["line"], bool(body.get("rev")), dep, str(body.get("length") or "normal"),
+                                     body.get("go", True))
+                elif act == "end":
+                    self.end_coach()
+                elif act in ("resync", "goto"):
+                    with self.lock:
+                        if self.coach:
+                            cmds = self.coach.start_cmds()
+                            self.send(cmds[:1] if act == "goto" else cmds[1:])
+                elif act in ("doors", "kneel", "hazards"):
+                    self.send([{"cmd": act}])
+                return js({"ok": True})
             if path == "/api/start" and self.routes_data():
                 if self.freight.active():
                     return js({"ok": False, "error": "Finish or cancel the freight job first"})
+                if self.coach:
+                    self.end_coach()
                 self.start(body["pattern"], body.get("trip"), bool(body.get("live")), body.get("go", True))
                 return js({"ok": True})
             if path == "/api/theme":
@@ -1300,6 +1375,8 @@ class Helper:
                         self.rides.set_horror(bool(body.get("on")))
                     elif act in ("accept", "decline", "cancel", "dismiss"):
                         getattr(self.rides, act)()
+                    elif act == "intercity":
+                        self.rides.set_intercity(str(body.get("level")))
                     elif act == "preview" and body.get("avatar"):
                         self.rides.preview(str(body["avatar"]))
                 return js({"ok": True})
