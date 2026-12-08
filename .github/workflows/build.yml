@@ -1,5 +1,7 @@
-# Builds BeamDeck-Setup.exe on Windows and the AppImage on Linux, tests both, and for version tags (v1.0.0) attaches
-# them to a release together with the newest Real Routes Android app.
+# Builds BeamDeck-Setup.exe on Windows and the AppImage on Linux, tests both, and publishes them as a release together
+# with the newest Real Routes Android app: on every push to main that changes the app, and for version tags (v1.0.0).
+# A push to main is released as the version in VERSION when that release doesn't exist yet, otherwise as the next
+# patch version after the newest release (1.1.0 -> 1.1.1); raise VERSION for a minor or major version.
 # The Android app's own releases (v*-realroutes) are published by hand and do not start a build.
 name: Builds
 
@@ -13,11 +15,58 @@ on:
 permissions:
   contents: read
 
+# a newer push to main replaces a build still running, so only the newest is released
+concurrency:
+  group: builds-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.pick.outputs.version }}
+      publish: ${{ steps.pick.outputs.publish }}
+      previous: ${{ steps.pick.outputs.previous }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Pick the version
+        id: pick
+        run: |
+          base=$(tr -d '[:space:]' < VERSION)
+          # the newest BeamDeck release tag (not the Android app's v*-realroutes ones)
+          previous=$(git tag --list 'v[0-9]*' | grep -Ev -- '-' | sort -V | tail -1)
+          last=${previous#v}
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            version=${GITHUB_REF_NAME#v}
+            publish=true
+          elif [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            if [ -z "$last" ] || [ "$(printf '%s\n%s\n' "$last" "$base" | sort -V | tail -1)" = "$base" ] && [ "$base" != "$last" ]; then
+              version=$base
+            else
+              IFS=. read -r major minor patch <<< "$last"
+              version="$major.$minor.$((patch + 1))"
+            fi
+            publish=true
+          else
+            version=$base
+            publish=false
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+          echo "Version $version (previous release ${previous:-none}, publish: $publish)"
+
   windows:
+    needs: version
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+
+      - name: Set the version
+        run: Set-Content -NoNewline VERSION "${{ needs.version.outputs.version }}"
 
       - uses: actions/setup-python@v7
         with:
@@ -111,10 +160,14 @@ jobs:
           path: windows/dist/BeamDeck-Setup.exe
 
   linux:
+    needs: version
     # an older distribution, so that the image also runs on older systems
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
+
+      - name: Set the version
+        run: printf '%s' "${{ needs.version.outputs.version }}" > VERSION
 
       - uses: actions/setup-python@v7
         with:
@@ -155,15 +208,21 @@ jobs:
           path: linux/dist/BeamDeck-x86_64.AppImage
 
   release:
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: [windows, linux]
+    if: needs.version.outputs.publish == 'true'
+    needs: [version, windows, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      TAG: v${{ needs.version.outputs.version }}
+      PREVIOUS: ${{ needs.version.outputs.previous }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
       - uses: actions/download-artifact@v8
         with:
           merge-multiple: true
@@ -185,6 +244,10 @@ jobs:
           | **Android** (optional) | **RealRoutes-Auto.apk**: the Real Routes map on Android Auto |
 
           BeamDeck opens in its own window (it is not an in-game UI app). Setup steps are in the README.
+          Already installed? BeamDeck offers the update itself.
           NOTES
-          gh release create "$GITHUB_REF_NAME" release/BeamDeck-Setup.exe release/BeamDeck-x86_64.AppImage \
-            release/RealRoutes-Auto.apk --title "BeamDeck $GITHUB_REF_NAME" --notes-file notes.md
+          if [ -n "$PREVIOUS" ] && [ "$PREVIOUS" != "$TAG" ]; then
+            { echo; echo "### Changes since $PREVIOUS"; git log --no-merges --format='- %s' "$PREVIOUS..$GITHUB_SHA"; } >> notes.md
+          fi
+          gh release create "$TAG" release/BeamDeck-Setup.exe release/BeamDeck-x86_64.AppImage \
+            release/RealRoutes-Auto.apk --target "$GITHUB_SHA" --title "BeamDeck $TAG" --notes-file notes.md
