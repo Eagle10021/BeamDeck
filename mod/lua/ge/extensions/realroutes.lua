@@ -486,6 +486,23 @@ local c = controller.getController("bus")
 rrTick = (rrTick or 0) + 1
 local ev = electrics.values
 local function has(n) return controller.getController(n) ~= nil end
+-- doors: the door rams' valves (-1: air let out, the doors open; +1: pressed shut; 0: untouched since a reset).
+-- The bus controller's own lever and "dooropen" can fall out of step with them after a reset or teleport.
+local function rrDoors()
+  local dc = c and controller.getController("doors")
+  if dc and dc.getValveState then
+    local okf, f = pcall(dc.getValveState, "frontDoors")
+    local okr, r = pcall(dc.getValveState, "rearDoors")
+    f, r = okf and f or nil, okr and r or nil
+    if f or r then return ((f or 0) < 0 or (r or 0) < 0) and 1 or 0 end
+  end
+  if c then
+    local ok, st = pcall(function() return c.getState and c.getState() end)
+    if ok and type(st) == "table" and st.bus_doorsRequestedOpen ~= nil then return st.bus_doorsRequestedOpen and 1 or 0 end
+    if c.doorsOpen ~= nil then return c.doorsOpen and 1 or 0 end
+  end
+  return ev.dooropen or 0
+end
 local function mode(n)
   local k = controller.getController(n)
   if k and k.getCurrentDriveModeKey then
@@ -526,7 +543,7 @@ if rrTick % 20 == 1 then   -- the weight of the whole vehicle: every two seconds
   if ok and st then rrMass = st.total_weight end
 end
 obj:queueGameEngineLua("if realroutes then realroutes.onVeh(" .. serialize({
-  d = ev.dooropen or 0, k = ev.kneel or 0,
+  d = rrDoors(), k = (c and c.isKneeling == true) and 1 or ev.kneel or 0,
   gx = sensors.gx2 or sensors.gx or 0, gy = sensors.gy2 or sensors.gy or 0, bus = c ~= nil,
   l = ev.lights_state or ev.lowbeam or 0,
   rpm = ev.rpm, thr = ev.throttle, hn = ev.horn, mxr = (function() local ok, e = pcall(function() return powertrain.getDevice("mainEngine").maxRPM end) return ok and e or nil end)(), gear = ev.gear, fuel = ev.fuel, fuelL = ev.fuelVolume, fuelCap = ev.fuelCapacity,
@@ -1044,10 +1061,31 @@ function placeBus(g)                   -- (declared local above, with the rig)
   local x, y, z = a.toGame(g.lat, g.lon, 0)
   if not x then return end
   local p = vec3(v:getPosition())
-  local ground = be:getSurfaceHeightBelow(vec3(x, y, p.z + 60))
-  if ground and ground > -1e9 then z = ground + 0.3 else z = p.z + 0.3 end
   local h = math.rad(g.heading or 0)
   local dir = vec3(math.sin(h), math.cos(h), 0)
+  -- a stop's listed point can be inside a building (a station, a mall): the bus goes to the nearest road instead,
+  -- at its right-hand kerb, facing along it the way the trip leaves
+  local roadZ
+  local okr, n1, n2, dist = pcall(map.findClosestRoad, vec3(x, y, p.z))
+  local nodes = okr and n1 and n2 and map.getMap().nodes
+  local na, nb = nodes and nodes[n1], nodes and nodes[n2]
+  if na and nb and dist and dist < 300 then
+    local ab = nb.pos - na.pos
+    local len2 = ab:squaredLength()
+    if len2 > 0.01 then
+      local t = math.max(0, math.min(1, (vec3(x, y, na.pos.z) - na.pos):dot(ab) / len2))
+      local c = na.pos + ab * t
+      local r = (na.radius or 3) + ((nb.radius or 3) - (na.radius or 3)) * t
+      local fwd = vec3(ab.x, ab.y, 0):normalized()
+      if fwd:dot(dir) < 0 then fwd = -fwd end
+      local right = vec3(fwd.y, -fwd.x, 0)
+      local kerb = c + right * math.max(0, r - 1.7)          -- the bus's side about 0.4 m off the edge
+      x, y, roadZ, dir = kerb.x, kerb.y, c.z, fwd
+      log("I", "realroutes", string.format("stop %s: moved %.0f m to the road", tostring(g.name), dist))
+    end
+  end
+  local ground = be:getSurfaceHeightBelow(vec3(x, y, (roadZ or p.z) + (roadZ and 3 or 60)))
+  if ground and ground > -1e9 then z = ground + 0.3 else z = (roadZ or p.z) + 0.3 end
   -- same convention as spawn.lua: quatFromDir(forward, up)
   local rot = quatFromDir(dir, vec3(0, 0, 1))
   spawn.safeTeleport(v, vec3(x, y, z), rot)
@@ -1056,8 +1094,11 @@ end
 local function doGoto(c)
   pendingGoto = {lat = c.lat, lon = c.lon, heading = c.heading, name = c.name, stage = "teleport", at = os.clockhp()}
   local v = player()
-  if c.bus and (not v or v:getJBeamFilename() ~= BUS_MODEL) then
-    core_vehicles.replaceVehicle(BUS_MODEL, {config = busConfig()})
+  local pick = type(c.bus) == "table" and c.bus.model and c.bus or nil      -- a chosen vehicle: {model, config}
+  local want = pick and pick.model or BUS_MODEL
+  if c.bus and (not v or v:getJBeamFilename() ~= want or (pick and pick.config and c.bus.force)) then
+    local cfg = pick and pick.config and ("vehicles/" .. pick.model .. "/" .. pick.config .. ".pc") or (not pick and busConfig() or nil)
+    core_vehicles.replaceVehicle(want, cfg and {config = cfg} or {})
     pendingGoto.at = os.clockhp() + 1.5   -- let the new bus settle first
   end
 end

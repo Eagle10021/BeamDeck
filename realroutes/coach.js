@@ -2,8 +2,19 @@
 // Coach: pick an intercity line and departure, then drive it stop to stop. Runs inside console.html: $, api, esc,
 // show, mode, money, ding, RRMap and allMaps come from there.
 
-const cMap = RRMap($("cMap"), $("cRecenter"));
-window.cMap = cMap;
+// no map of its own: the tablet allows only a few WebGL maps per page, so the coach screen borrows the rides map
+// (its element moves here while Coach is shown, and back when another screen is)
+const cMap = rMap;
+const rBox = $("rMap").parentElement, cBox = $("cMap").parentElement;
+$("cMap").remove(); $("cRecenter").remove();
+window.cMapHome = here => {
+  const from = here ? rBox : cBox, to = here ? cBox : rBox;
+  if (!from.firstElementChild) return;
+  [...from.children].forEach(ch => to.appendChild(ch));
+  if (rMap) { rMap.hud({}, null); rMap.pins([]); setTimeout(() => rMap.resize(), 50); }
+};
+const cMapNow = () => cMap;
+let cBuses = [], cBusPick = "default";
 let cLines = [], cSel = null, cRev = false, cLen = "normal", cGo = true, cv = null, cShownSummary = null, cWasActive = false;
 const cDur = m => m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min` : `${m} min`;
 const cClock = s => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
@@ -12,11 +23,12 @@ const cKm = m => m == null ? "" : m >= 1000 ? (m / 1000).toFixed(m >= 10000 ? 0 
 const KIND = {terminal: "Terminal", stop: "Stop", rest: "Rest stop"};
 
 async function cLoad() {
-  try { cLines = (await api("api/coach/lines?len=" + cLen)).lines; } catch { return; }
+  try { const r = await api("api/coach/lines?len=" + cLen); cLines = r.lines; cBuses = r.buses || []; cBusPick = r.bus || "default"; }
+  catch (e) { return; }
   if (!cSel && cLines.length) cSel = cLines[0].id;
   cPaintPlan();
 }
-window.cOnShow = () => { if (!cLines.length) cLoad(); setTimeout(() => cMap && cMap.resize(), 60); };
+window.cOnShow = () => { cLoad(); setTimeout(() => cMap && cMap.resize(), 60); };
 
 function cPaintPlan() {
   const ln = cLines.find(l => l.id === cSel); if (!ln) return;
@@ -35,6 +47,11 @@ function cPaintPlan() {
   $("cLenHint").textContent = {short: "Quick stops: a minute or so, rest stops about 5 minutes.",
     normal: "Like a real coach: 3–6 minutes at a stop, 10–15 at a rest stop.",
     long: "Unhurried: more time at every stop, more walk-ups."}[cLen];
+  const opts = [["default", "A city bus (DT40L)"], ["current", "The vehicle I'm in now"]].concat(
+    ...cBuses.map(b => b.configs.map(c => [`${b.model}/${c.key}`, `${b.name}: ${c.name}${c.custom ? " (yours)" : ""}`])));
+  const cur = typeof cBusPick === "object" && cBusPick ? `${cBusPick.model}/${cBusPick.config || ""}` : cBusPick;
+  const html = opts.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join("");
+  if ($("cBus").dataset.h !== html) { $("cBus").dataset.h = html; $("cBus").innerHTML = html; $("cBus").value = cur; }
   $("cStopsTitle").textContent = `${d.from.split(",")[0]} → ${d.headsign.split(",")[0]} · ${d.km} km · ${cDur(d.minutes)}`;
   $("cPreview").innerHTML = d.stops.map((s, k) => `<li class="${s.kind}"><b>${esc(s.name)}</b>
     <small>${KIND[s.kind]}${k && k < d.stops.length - 1 ? ` · ${s.mins} min` : k ? "" : ` · boarding ${s.mins} min`}</small></li>`).join("");
@@ -50,7 +67,10 @@ $("cGo").onclick = e => {
   cGo = b.dataset.v === "1"; document.querySelectorAll("#cGo button").forEach(x => x.classList.toggle("on", x === b));
 };
 $("cStart").onclick = async () => {
-  const r = await api("api/coach", {action: "start", line: cSel, rev: cRev, dep: $("cDep").value, length: cLen, go: cGo});
+  const bv = $("cBus").value || "default";
+  const bus = bv.includes("/") ? {model: bv.split("/")[0], config: bv.split("/").slice(1).join("/")} : bv;
+  cBusPick = bus;
+  const r = await api("api/coach", {action: "start", line: cSel, rev: cRev, dep: $("cDep").value, length: cLen, go: cGo, bus});
   $("cHint").textContent = r.ok ? "" : r.error || "Couldn't start";
 };
 document.querySelector("#cDrive .cctrl").onclick = e => {
@@ -85,7 +105,8 @@ function renderCoach(st) {
   const active = !!(c && c.state !== "done");
   if (mode === "coach") document.body.classList.toggle("driving", active);
   $("cPlan").style.display = c ? "none" : "";
-  $("cDrive").style.display = c ? "" : "none";
+  $("cDrive").style.display = c ? "grid" : "none";
+  if (c && mode === "coach") cMapNow();
   if (c && !cWasActive && mode === "coach") setTimeout(() => cMap && cMap.resize(), 60);
   cWasActive = !!c;
   $("cPay").textContent = c ? money(c.pay) : "$0.00";
@@ -131,6 +152,8 @@ function renderCoach(st) {
   if (cMap && mode === "coach") {
     cMap.hud(g, n ? (c.state === "at_stop" && c.next[1] ? "Next: " + c.next[1].name : "Stop: " + n.name) : null);
     cMap.turn(st.nav);
+    cMap.pins(c.next.filter(s => s.lat != null).map((s, k) => ({lat: s.lat, lon: s.lon, color: k ? "#ffb547" : "#f06ac0",
+      label: s.name, small: k > 0, next: k === 0})));
   }
 }
 window.renderCoach = renderCoach;

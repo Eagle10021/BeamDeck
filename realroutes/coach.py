@@ -10,7 +10,7 @@ stands within ARRIVE_M of either.
 
 States: boarding/at_stop (standing at a stop) -> to_stop (driving the next leg) -> ... -> done
 """
-import math, random, time
+import json, math, random, time
 
 ARRIVE_M = 75            # at the stop: this close to it (or to where the planned route reaches it)
 DEPART_M = 110           # left the stop: this far away
@@ -40,6 +40,7 @@ S = {
     "gan":   ("Gananoque, King Street", 44.3305, -76.1617, 3, "stop"),
     "bro":   ("Brockville Station", 44.5977, -75.6981, 4, "stop"),
     "kem":   ("Kemptville Park & Ride", 45.0090, -75.6436, 3, "stop"),
+    "pre":   ("Prescott, King Street", 44.7096, -75.5175, 3, "stop"),
     "ottS":  ("Ottawa Train Station", 45.4166, -75.6517, 4, "stop"),
     "ott":   ("Ottawa Rideau Centre", 45.4257, -75.6917, 6, "terminal"),
     "kan":   ("Kanata, Eagleson Park & Ride", 45.3044, -75.8860, 3, "stop"),
@@ -51,6 +52,8 @@ LINES = [
      "about": "Toronto to Kingston, every town along the lake, a 10-minute break in Belleville"},
     {"id": "S3", "name": "St. Lawrence", "color": "00796b", "stops": ["kgnT", "gan", "bro", "kem", "ottS", "ott"],
      "about": "Kingston to Ottawa by the river towns, then up the 416"},
+    {"id": "B5", "name": "Brockville Link", "color": "1565c0", "stops": ["ott", "ottS", "kem", "pre", "bro"],
+     "about": "Ottawa to Brockville: down the 416, through Prescott, then the 401 west"},
     {"id": "C4", "name": "Capital Shuttle", "color": "ef6c00", "stops": ["ott", "ottS", "kan"],
      "about": "A short one across Ottawa: about half an hour"},
 ]
@@ -72,6 +75,35 @@ def hhmm(sec):
     return f"{sec // 3600:02d}:{sec // 60 % 60:02d}"
 
 
+# where each stop really is on the road (the stop list's points are approximate, some inside a station building):
+# learned from BeamNG.Earth's planner, which ends a route on the road nearest the stop. By stop name; saved in SPOTS_FILE.
+SPOTS, SPOTS_FILE = {}, None
+GOTO_WAIT_S = 15           # how long a teleport waits for the planner to find the first stop's road
+SPOT_MAX_M = 450            # a route ending further than this from the stop is a different road, not the stop's
+
+
+def load_spots(path):
+    global SPOTS_FILE
+    SPOTS_FILE = path
+    try:
+        with open(path) as f:
+            SPOTS.update({k: tuple(v) for k, v in json.load(f).items()})
+    except (OSError, ValueError):
+        pass
+
+
+def learn_spot(name, pt):
+    if SPOTS.get(name) and dist_m(SPOTS[name], pt) < 5:
+        return
+    SPOTS[name] = (round(pt[0], 6), round(pt[1], 6))
+    if SPOTS_FILE:
+        try:
+            with open(SPOTS_FILE, "w") as f:
+                json.dump(SPOTS, f, indent=1)
+        except OSError:
+            pass
+
+
 def stops_of(line, rev):
     keys = list(reversed(line["stops"])) if rev else list(line["stops"])
     out = []
@@ -79,6 +111,7 @@ def stops_of(line, rev):
         name, lat, lon, mins, kind = S[k]
         if n in (0, len(keys) - 1):
             kind = "terminal"
+        lat, lon = SPOTS.get(name, (lat, lon))
         out.append({"name": name, "lat": lat, "lon": lon, "mins": mins, "kind": kind})
     return out
 
@@ -224,10 +257,22 @@ class Coach:
         return {"cmd": "markers", "stops": [{"lat": s["lat"], "lon": s["lon"], "name": s["name"], "code": self.line["id"],
                                              "next": True}]}
 
-    def start_cmds(self):
+    def goto_cmd(self):
         a, b = self.stops[0], self.stops[1]
-        return [{"cmd": "goto", "lat": a["lat"], "lon": a["lon"], "heading": bearing((a["lat"], a["lon"]), (b["lat"], b["lon"])),
-                 "name": a["name"], "bus": True}, self.line_cmd(), self.gps_cmd(), self.markers_cmd()]
+        return {"cmd": "goto", "lat": a["lat"], "lon": a["lon"], "heading": bearing((a["lat"], a["lon"]), (b["lat"], b["lon"])),
+                "name": a["name"], "bus": getattr(self, "bus", True)}
+
+    def start_cmds(self, go=True):
+        """The trip's first commands. Teleporting to a stop whose road spot is not known yet waits for the planner's
+        route to it (its end is on the road; the stop's listed point can be inside the station building)."""
+        rest = [self.line_cmd(), self.gps_cmd(), self.markers_cmd()]
+        if not go:
+            return rest
+        if self.stops[0]["name"] in SPOTS:
+            return [self.goto_cmd()] + rest
+        self._goto_wait = NOW() + GOTO_WAIT_S
+        self.await_route = True
+        return rest
 
     def on_route(self, route):
         """BeamNG.Earth planned the current leg: where it reaches the stop, and how long it should take."""
@@ -239,6 +284,15 @@ class Coach:
         end = (pts[-1][0], pts[-1][1])
         if dist_m(end, tgt) < 1500:            # the route for this leg, not something older
             self.spot = end
+            if dist_m(end, tgt) < SPOT_MAX_M:  # the stop's own road: the stop (and its pin) goes there
+                learn_spot(self.stops[k]["name"], end)
+                if dist_m(end, tgt) > 8:
+                    self.stops[k]["lat"], self.stops[k]["lon"] = end
+                    self._resend_marker = True
+            if getattr(self, "_goto_wait", 0) and k == 0:
+                self._goto_wait = 0
+                self._goto_now = True
+                self.await_route = True          # the route from the new place, for the leg's timing
             if route.get("dur"):
                 self.leg_eta = (route["dur"] * 1.1, self.clock(), k)
             self.await_route = False
@@ -255,6 +309,14 @@ class Coach:
             self.paused_s += NOW() - self._paused_at
             self._paused_at = 0.0
         cmds = []
+        if getattr(self, "_resend_marker", False):
+            self._resend_marker = False
+            cmds.append(self.markers_cmd())
+        if getattr(self, "_goto_wait", 0) and NOW() > self._goto_wait:   # no route came: the listed point after all
+            self._goto_wait, self._goto_now = 0, True
+        if getattr(self, "_goto_now", False):
+            self._goto_now = False
+            cmds += [self.goto_cmd(), self.gps_cmd()]
         me = (m["lat"], m["lon"])
         self.pos = me
         self.speed = speed = m.get("speed", 0) or 0
@@ -463,7 +525,7 @@ class Coach:
         nxt = []
         for k in range(i, self.n):
             s = self.stops[k]
-            nxt.append({"i": k, "name": s["name"], "kind": s["kind"], "arr": hhmm(self.sched_arr[k]),
+            nxt.append({"i": k, "name": s["name"], "kind": s["kind"], "lat": s["lat"], "lon": s["lon"], "arr": hhmm(self.sched_arr[k]),
                         "dep": hhmm(self.sched_dep[k]) if k < self.n - 1 else None,
                         "mins": round(s["mins"] * self.mult, 1), "booked": len(self.waiting[k]),
                         "off": sum(1 for p in self.onboard if p["dest"] == k)})

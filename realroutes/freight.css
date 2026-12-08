@@ -1,7 +1,7 @@
 /* ---------- Freight: job board, garage, planner, history, and the driving cockpit ---------- */
 @import url("https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;700;800&display=swap");
 #freight { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
-#freight .fbar { display: flex; align-items: center; gap: 18px; padding: 10px 18px; padding-right: 350px; }
+#freight .fbar { display: flex; align-items: center; gap: 18px; padding: 10px 18px; padding-right: var(--modes-room); }
 #freight .fbar h1 { font-size: 26px; }
 #freight .ftabs { width: 460px; }
 #freight .fkpi b { display: block; font-size: 24px; } #freight .fkpi span { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
@@ -395,4 +395,4 @@ body.headon #fHeadBtn { display: block; }
 #headBtn.live { color: var(--amber); }
 #headBtn.live::after { content: ""; position: absolute; right: 9px; top: 9px; width: 8px; height: 8px; border-radius: 50%; background: var(--amber); }
 #headBtn { position: relative; }
-#head .hbar { padding-right: 350px; }                    /* the mode switcher floats at the top right */
+#head .hbar { padding-right: var(--modes-room); }                    /* the mode switcher floats at the top right */

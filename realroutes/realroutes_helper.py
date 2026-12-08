@@ -552,6 +552,7 @@ class Helper:
             sys.path.insert(0, HERE)
         import rides, people, nav, freight, freight_mp, horror, coach
         self.coachmod = coach
+        coach.load_spots(os.path.join(self.data_root, "coach_spots.json"))
         self.coach = None                                   # an intercity coach trip (coach.py), like a bus shift
         self.people = people
         self.nav = nav.Nav()                                # turn-by-turn on the planned GPS route, for every client
@@ -826,10 +827,17 @@ class Helper:
                         self._load_stock(m["buslines"])
                     elif self.flat:
                         self.stock = None
+                    # hello comes every 5 s: only after a gap (the game restarted or reloaded) is the trip shown again;
+                    # a gpsTo each time made BeamNG.Earth plan the route again every few seconds
+                    now_h = time.time()
+                    back = now_h - getattr(self, "_hello_at", 0) > 15
+                    self._hello_at = now_h
                     if self.coach and self.coach.state != "done":  # game restarted mid-trip: show it again
-                        self.send([self.coach.line_cmd(), self.coach.gps_cmd(), self.coach.markers_cmd()])
+                        if back:
+                            self.send([self.coach.line_cmd(), self.coach.gps_cmd(), self.coach.markers_cmd()])
                     elif self.shift and self.shift.state != "done":  # game restarted mid-shift: show it again
-                        self.send([self.shift.line_cmd(), self.shift.gps_cmd(), self.shift.markers_cmd()])
+                        if back:
+                            self.send([self.shift.line_cmd(), self.shift.gps_cmd(), self.shift.markers_cmd()])
                     elif self.sign["mode"] != "off":
                         self._sign_send()
 
@@ -918,7 +926,33 @@ class Helper:
         return bool((self.shift and self.shift.state != "done") or (self.coach and self.coach.state != "done"))
 
     # ---- coach (coach.py): intercity lines with timed stops ----
-    def start_coach(self, line, rev, dep, length, go):
+    def coach_buses(self):
+        """Buses and coaches in the player's game (from the vehicle list the freight garage asks for)."""
+        import freight_data as D
+        out = []
+        for md in self.freight.models:
+            m = (md.get("model", "") + " " + md.get("name", "")).lower()
+            cfgs = [c for c in md.get("configs", []) if "bus" in m or "coach" in m or D.is_bus_like(c.get("parts"))
+                    or "bus" in (c.get("key", "") + c.get("name", "")).lower() or "coach" in (c.get("key", "") + c.get("name", "")).lower()]
+            if cfgs:
+                out.append({"model": md["model"], "name": " ".join(x for x in (md.get("brand"), md.get("name")) if x),
+                            "configs": [{"key": c["key"], "name": c.get("name") or c["key"], "custom": c.get("source") == "Custom"}
+                                        for c in cfgs]})
+        return out
+
+    def coach_bus_pick(self, pick=None):
+        """The remembered coach vehicle: "current" (keep the car the player is in), "default" or {model, config}."""
+        p = os.path.join(self.data_root, "coach.json")
+        if pick is not None:
+            with open(p, "w") as f:
+                json.dump({"bus": pick}, f)
+            return pick
+        try:
+            return json.load(open(p)).get("bus", "default")
+        except (OSError, ValueError):
+            return "default"
+
+    def start_coach(self, line, rev, dep, length, go, bus="default"):
         with self.lock:
             self.rides.go_online(False)
             if self.shift and self.shift.state != "done":
@@ -928,9 +962,9 @@ class Helper:
                 self._record_coach(self.coach, early=True)
             c = self.coachmod.Coach(line, rev, dep, length)
             c.announce, c.earn = self.announce, self.career_earn
+            c.bus = (False if bus == "current" else dict(bus, force=True) if isinstance(bus, dict) and bus.get("model") else True)
             self.coach = c
-            cmds = c.start_cmds()
-            self.send(cmds if go else cmds[1:])
+            self.send(c.start_cmds(bool(go)))
         log("coach", line, "rev" if rev else "fwd", hhmm(c.dep0), length)
 
     def end_coach(self):
@@ -1000,7 +1034,7 @@ class Helper:
         with self.lock:
             g = self.game
             out = {"game": {"connected": time.time() - g.get("seen", 0) < 3, "bus": g.get("bus"),
-                            "ready": g.get("ready"), "speedLimit": g.get("limit"), "earth": g.get("earth"),
+                            "ready": g.get("ready"), "doors": bool(g.get("doors")), "speedLimit": g.get("limit"), "earth": g.get("earth"),
                             "lat": g.get("lat"), "lon": g.get("lon"), "heading": g.get("heading"),
                             "gpsLeft": g.get("gpsLeft"), "gpsEta": g.get("gpsEta"), "map": bool(self.map_port), "model": g.get("model"), "place": g.get("place"), "gpsName": g.get("gpsName"), "speed": g.get("speed"),
                             "routeVersion": self.route.get("version"), "flat": self.flat, "level": self.level,
@@ -1275,7 +1309,8 @@ class Helper:
             if path == "/api/version":
                 return js({"page": self.page_version()})
             if path == "/api/coach/lines":
-                return js({"lines": self.coachmod.catalogue(self.coachmod.STOP_LENGTH.get(qs.get("len"), 1.0))})
+                return js({"lines": self.coachmod.catalogue(self.coachmod.STOP_LENGTH.get(qs.get("len"), 1.0)),
+                           "buses": self.coach_buses(), "bus": self.coach_bus_pick()})
         elif method == "POST":
             if path == "/api/coach":
                 act = body.get("action")
@@ -1287,15 +1322,21 @@ class Helper:
                     dep = body.get("dep") or "now"
                     if dep != "now" and not re.fullmatch(r"\d{1,2}:\d{2}", str(dep)):
                         return js({"ok": False, "error": "dep must be now or HH:MM"})
+                    bus = body.get("bus") or "default"
+                    if not (bus in ("current", "default") or isinstance(bus, dict) and isinstance(bus.get("model"), str)
+                            and re.fullmatch(r"[\w.-]+", bus["model"]) and re.fullmatch(r"[\w. -]*", str(bus.get("config") or ""))):
+                        return js({"ok": False, "error": "bad bus"})
+                    if isinstance(bus, dict):
+                        bus = {"model": bus["model"], "config": bus.get("config") or None}
+                    self.coach_bus_pick(bus)
                     self.start_coach(body["line"], bool(body.get("rev")), dep, str(body.get("length") or "normal"),
-                                     body.get("go", True))
+                                     body.get("go", True), bus)
                 elif act == "end":
                     self.end_coach()
                 elif act in ("resync", "goto"):
                     with self.lock:
                         if self.coach:
-                            cmds = self.coach.start_cmds()
-                            self.send(cmds[:1] if act == "goto" else cmds[1:])
+                            self.send([self.coach.goto_cmd()] if act == "goto" else self.coach.start_cmds(False))
                 elif act in ("doors", "kneel", "hazards"):
                     self.send([{"cmd": act}])
                 return js({"ok": True})

@@ -1,6 +1,7 @@
 /* ---------- Coach: line picker and the driving view ---------- */
 #coach { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
-#coach .cbar { display: flex; align-items: center; gap: 18px; padding: 10px 18px; padding-right: 470px; }
+#cDrive { display: none; }
+#coach .cbar { display: flex; align-items: center; gap: 18px; padding: 10px 18px; padding-right: var(--modes-room); }
 #coach .cbar h1 { font-size: 26px; }
 #coach .cbar .muted { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #coach .ckpi b { display: block; font-size: 24px; color: var(--ok); }

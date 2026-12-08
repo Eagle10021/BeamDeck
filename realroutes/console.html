@@ -119,9 +119,11 @@
   .offroute { display: none; color: var(--bad); font-weight: 700; } .offroute.on { display: inline; }
 
   /* mode switch */
+  :root { --modes-room: 400px; }
   .modes { position: fixed; top: 22px; right: 26px; z-index: 5; display: flex; background: var(--panel2); border: 1px solid var(--line);
     border-radius: 12px; padding: 4px; gap: 4px; }
-  .modes button { padding: 8px 18px; border-radius: 9px; background: none; color: var(--muted); font-weight: 700; font-size: 15px; }
+  .modes button { padding: 8px 12px; border-radius: 9px; background: none; color: var(--muted); font-weight: 700; font-size: 14px; white-space: nowrap; }
+  #pick > .card:nth-child(3) { padding-top: 64px; }      /* the mode switch floats over this card's top */
   .modes button.on { background: var(--md-primary); color: var(--md-on-primary); }
   body.driving .modes { display: none; }
 
@@ -260,7 +262,7 @@
   .pick-av img { width: 76px; height: 76px; border-radius: 50%; object-fit: cover; border: 3px solid transparent; cursor: pointer; }
   .pick-av img.sel { border-color: var(--accent); }
   .stopsHead .toggle { width: 220px; }
-  #rides .bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 22px; padding: 12px 18px; padding-right: 340px; }
+  #rides .bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 22px; padding: 12px 18px; padding-right: var(--modes-room); }
   #rides .bar h1 { font-size: 26px; }
   .kpi b { display: block; font-size: 26px; } .kpi span { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
   .online { margin-left: auto; padding: 12px 22px; border-radius: 14px; font-weight: 800; font-size: 18px; background: var(--ok); color: var(--on-ok); }
@@ -507,6 +509,7 @@
       <label class="clab">Departure<select id="cDep"></select></label>
       <label class="clab">Time at each stop<div class="toggle" id="cLen"><button data-v="short">Short</button><button data-v="normal" class="on">Normal</button><button data-v="long">Long</button></div></label>
       <div class="hint" id="cLenHint"></div>
+      <label class="clab">Vehicle<select id="cBus"></select></label>
       <div class="toggle" id="cGo"><button data-v="1" class="on">Teleport to the first stop</button><button data-v="0">Drive there myself</button></div>
       <button class="go" id="cStart">Start trip</button>
       <div class="hint" id="cHint"></div></div>
@@ -851,10 +854,11 @@ const allMaps = [];
 const placedReset = () => allMaps.forEach(x => x.replace && x.replace());
 function RRMap(el, btn) {
   if (!window.maplibregl) return null;
-  const m = new maplibregl.Map({container: el, style: `https://tiles.openfreemap.org/styles/${mapStyle}`,
+  let m;
+  try { m = new maplibregl.Map({container: el, style: `https://tiles.openfreemap.org/styles/${mapStyle}`,
     center: [-75.6972, 45.4215], zoom: 15.5, attributionControl: {compact: true}, dragRotate: false, pitchWithRotate: false,
     // the tablet's GPU: draw at ~1.25x instead of the screen's 2x (3D buildings cost per pixel), no fades
-    pixelRatio: Math.min(window.devicePixelRatio || 1, 1.25), fadeDuration: 0, antialias: false, maxTileCacheSize: 80});
+    pixelRatio: Math.min(window.devicePixelRatio || 1, 1.25), fadeDuration: 0, antialias: false, maxTileCacheSize: 80}); } catch (e) { console.warn("map unavailable", e); return null; }
   // view and style buttons (shared by every map on the page, remembered on the tablet)
   const ctl = document.createElement("div"); ctl.className = "mapctl";
   const bView = document.createElement("button"), bStyle = document.createElement("button");
@@ -1173,7 +1177,7 @@ async function updateRoute(v) {
     if (String(r.version) !== String(v)) return;
     routeVer = v;
     routeShown = (r.points || []).length > 1;
-    [rMap, bMap, window.fMap, window.cMap].forEach(mp => mp && mp.route(r.points));
+    [rMap, bMap, window.fMap].forEach(mp => mp && mp.route(r.points));
   } catch {} finally { routeBusy = false; }
 }
 $("busView").onclick = e => {
@@ -1191,6 +1195,7 @@ function setMode(m, share = true) {
   mode = m; try { localStorage.setItem("rrMode", m); } catch {}
   if (share && prefs && prefs.mode !== m) setPrefs({mode: m});        // the other screens follow
   document.querySelectorAll("#modes button").forEach(b => b.classList.toggle("on", b.dataset.m === m));
+  if (window.cMapHome) cMapHome(m === "coach");      // the rides map moves to the coach screen and back
   if (m === "rides") { show("rides"); setTimeout(() => rMap && rMap.resize(), 50); }
   else if (m === "freight") { show("freight"); if (window.fOnShow) fOnShow(); }
   else if (m === "coach") { show("coach"); if (window.cOnShow) cOnShow(); }
@@ -1514,7 +1519,8 @@ async function tick() {
     // (the car's position comes from poseTick, 10 times a second)
     const rq = st.rides && st.rides.req;
     const rDest = rq ? (st.rides.state === "on_trip" ? "Drop-off: " + rq.dest.name : "Pickup: " + rq.pickup.name) : null;
-    if (rMap) { rMap.hud(g, rDest); rMap.turn(st.nav); rMap.entity(st.rides && st.rides.horror); }
+    const rOwn = rMap && mode !== "coach";             // the coach screen borrows this map while it is shown
+    if (rOwn) { rMap.hud(g, rDest); rMap.turn(st.nav); rMap.entity(st.rides && st.rides.horror); }
     if (bMap) bMap.turn(st.nav);
     if (bMap) bMap.hud(g, st.shift && st.shift.next[0] ? "Next stop: " + st.shift.next[0].name : null);
     if (g.connected) updateRoute(g.routeVersion);
@@ -1534,7 +1540,7 @@ async function tick() {
         rMap.cinematic({lat: q.dest.lat, lon: q.dest.lon});
       } else if (!emgNow && emgKey) { emgKey = null; rMap.emergency(null); }
     }
-    if (rMap) rMap.pins(q ? [
+    if (rOwn) rMap.pins(q ? [
       ...(toPickup && !routeShown ? [{lat: q.pickup.lat, lon: q.pickup.lon, color: "#4fd18b", label: "Pickup: " + q.pickup.name}] : []),
       ...(toPickup || !routeShown ? [{lat: q.dest.lat, lon: q.dest.lon, color: "#f06ac0", label: "Drop-off: " + q.dest.name}] : [])] : []);
     // bus: the route's shape and its stops (needed ones bright, the next one labelled)
