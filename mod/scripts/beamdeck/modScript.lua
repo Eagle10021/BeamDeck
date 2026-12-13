@@ -7,3 +7,6 @@ extensions.load("realroutes")
 -- Head tracking: the player's head, from a webcam tracked in the BeamDeck page, turns the camera
 setExtensionUnloadMode("beamdeckHead", "manual")
 extensions.load("beamdeckHead")
+-- Living Traffic: personalities for AI traffic, police that stop when the driver has pulled over
+setExtensionUnloadMode("livingTraffic", "manual")
+extensions.load("livingTraffic")
