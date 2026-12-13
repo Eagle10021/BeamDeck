@@ -231,6 +231,8 @@ See [Real Routes Setup](#real-routes-setup).
 
 A webcam turns the in-game view as you turn your head, in any vehicle. Start it from the person icon in the Real Routes console, using the PC's camera (also from the tablet) or the device's own. The picture never leaves your own devices.
 
+**Xbox 360 Kinect (Linux):** with a Kinect picked as the camera, its depth sensor measures where the head is instead of guessing it from the size of the face, so turning the head does not count as leaning. When the face is turned too far to be seen, the view is held for a few seconds instead of returning to the centre. The Kinect tilts itself to find the face and switches to infrared in a dark room; both can be changed under **Kinect** in the head tracking settings. It needs `tacet_kinect.py` and libfreenect in `~/.local/share/tacet-hands`; without them the Kinect works as an ordinary webcam.
+
 ### Light on the Game
 
 * Car screens get pictures only when they change, nearby TVs at most 15 times a second (the 2 nearest within 60 m), and everything heavy (downloads, video, Android Auto capture, audio) runs in the helper and the window, outside the game.

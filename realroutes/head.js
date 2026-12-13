@@ -64,7 +64,9 @@
     const sel = $("hCam"), cur = st.res.device;
     const esc = t => String(t).replace(/[<&>"]/g, "");
     let host = [];
-    if (!ON_PC) { try { host = (await (await fetch("api/headhost", {cache: "no-store"})).json()).cameras || []; } catch {} }
+    try { host = (await (await fetch("api/headhost", {cache: "no-store"})).json()).cameras || []; } catch {}
+    host = [...new Set(host.map(n => /^(gspca main driver|kinect)$/i.test(n) ? "Xbox 360 Kinect" : n))];        // the kernel's name for it
+    if (ON_PC) host = host.filter(isKinect);                                // its depth sensor and motor need the computer's tracker; the page reads other cameras itself
     const local = cams.map((d, i) => `<option value="${d.deviceId}">${esc(d.label || "Camera " + (i + 1))}</option>`).join("");
     sel.innerHTML = (host.length ? `<optgroup label="This device">${local || `<option value="" disabled>No camera here</option>`}</optgroup>` +
       `<optgroup label="This computer (BeamDeck)">${host.map(n => `<option value="pc:${esc(n)}">${esc(n.split(":")[0])} (on the computer)</option>`).join("")}</optgroup>`
@@ -73,6 +75,7 @@
     return cams;
   }
 
+  const isKinect = n => /kinect/i.test(n || "");
   async function ensureModel() {
     if (lm && lmProc === st.res.proc) return lm;
     if (lm) { try { lm.close(); } catch {} lm = null; }
@@ -267,6 +270,10 @@
     $("hSize").onchange = () => { r.size = +$("hSize").value; save(); if (run) restart(); };
     $("hFps").onchange = () => { r.fps = +$("hFps").value; save(); if (run) restart(); };
     $("hProc").onchange = () => { r.proc = $("hProc").value; save(); if (run) restart(); };
+    const k = r.kinect = Object.assign({tilt: true, light: "auto"}, r.kinect);
+    const showK = () => { $("hKinect").hidden = !isKinect(r.device); };
+    $("hTilt").checked = k.tilt; $("hLight").value = k.light; showK(); $("hCam").addEventListener("change", () => setTimeout(showK));
+    $("hTilt").onchange = () => { k.tilt = $("hTilt").checked; save(); }; $("hLight").onchange = () => { k.light = $("hLight").value; save(); };
     $("hEco").onchange = () => { r.eco = $("hEco").checked; save(); };
     $("hShow").onchange = () => { r.show = $("hShow").checked; save(); paintPreview(); };
     $("hCam").onchange = () => { r.device = $("hCam").value; save(); if (run) restart(); };

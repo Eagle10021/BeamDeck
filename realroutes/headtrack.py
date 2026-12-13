@@ -29,6 +29,9 @@ import numpy as np
 from mediapipe.tasks.python import vision
 from mediapipe.tasks.python.core import base_options
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import headkinect
+
 R2D = 180 / math.pi
 
 
@@ -142,6 +145,9 @@ class Filter:
 def cameras():
     """(name, how to open it) for each camera: Linux by the kernel's name of each /dev/videoN picture node."""
     out = []
+    kinect = headkinect.available()                    # its webcam node is gone while it is in use with its depth sensor
+    if kinect:
+        out.append((headkinect.NAME, headkinect.NAME))
     if sys.platform.startswith("linux"):
         for d in sorted(glob.glob("/sys/class/video4linux/video*"), key=lambda p: int(p.rsplit("video", 1)[1])):
             try:
@@ -149,7 +155,7 @@ def cameras():
                 idx = int(open(os.path.join(d, "index")).read().strip() or 0)
             except (OSError, ValueError):
                 continue
-            if idx == 0:
+            if idx == 0 and not (kinect and headkinect.is_kinect(name)):
                 out.append((name, int(d.rsplit("video", 1)[1])))
     else:                                              # Windows: no names from OpenCV; the first few that open
         for i in range(4):
@@ -160,12 +166,17 @@ def cameras():
     return out
 
 
-def open_camera(name, size, fps):
+def open_camera(name, size, fps, kinect=None):
     cams = cameras()
     key = str(name or "").split(":")[0].strip().lower()
-    pick = next((c for c in cams if key and key in c[0].lower()), cams[0] if cams else None)
+    if headkinect.is_kinect(key) and any(c[1] == headkinect.NAME for c in cams):
+        key = headkinect.NAME.lower()
+    pick = next((c for c in cams if key and key in c[0].lower()), next((c for c in cams if c[1] != headkinect.NAME), cams[0] if cams else None))
     if not pick:
         return None, None
+    if pick[1] == headkinect.NAME:
+        cap = headkinect.KinectCapture(kinect)
+        return (cap if cap.isOpened() else None), pick[0]
     cap = cv2.VideoCapture(pick[1], cv2.CAP_V4L2 if sys.platform.startswith("linux") else cv2.CAP_DSHOW)
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, size)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, round(size * 3 / 4))
@@ -192,6 +203,7 @@ class Tracker:
         self.model = None
         self.still = 0
         self.prev = None
+        self.held = False
 
     def post(self, path, body, timeout=2.0):
         req = urllib.request.Request(self.helper + path, data=json.dumps(body).encode(), method="POST",
@@ -218,7 +230,7 @@ class Tracker:
         self.stop(quiet=True)
         res = self.settings["res"]
         self.say("Starting the camera…")
-        cap, name = open_camera(camera, int(res.get("size") or 640), int(res.get("fps") or 30))
+        cap, name = open_camera(camera, int(res.get("size") or 640), int(res.get("fps") or 30), res.get("kinect"))
         if not cap:
             self.say(f"Could not open the camera {name or ''}: is something else using it?".replace("  ", " "), True)
             return
@@ -262,6 +274,9 @@ class Tracker:
                     self.start(c.get("camera"))
                 elif c.get("action") == "stop":
                     self.stop()
+                elif c.get("action") == "recenter" and self.running and getattr(self.cap, "aim", None) and not self.face:
+                    self.cap.aim.search()
+                    self.say("Looking for your face…")
                 elif c.get("action") == "recenter" and self.running and self.last["raw"]:
                     self.filter.recenter(self.last["raw"])
                     self.say("Centred on where you are now.")
@@ -271,10 +286,18 @@ class Tracker:
             res = self.settings["res"]
             fps = 10 if res.get("eco", True) and self.still > 45 else int(res.get("fps") or 30)
             t_start = time.monotonic()
+            if isinstance(self.cap, headkinect.KinectCapture):
+                self.cap.options = res.get("kinect") or {}
+            kinect = getattr(self.cap, "head", None)     # its depth measurements; changes when it goes to infrared
             ok, img = self.cap.read()
             if not ok:
                 self.say("The camera stopped giving pictures.", True)
                 self.stop(quiet=True)
+                continue
+            if kinect and self.cap.moving:               # the motor is turning it: the view stays as it was
+                self.frame = img
+                if self.last["out"]:
+                    self.send(self.last["out"])
                 continue
             rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
             t_ms = max(t_ms + 1, int(time.monotonic() * 1000))
@@ -286,13 +309,36 @@ class Tracker:
             if time.monotonic() - t0 >= 2:
                 self.fps, frames, t0 = round(frames / (time.monotonic() - t0)), 0, time.monotonic()
             mats = getattr(r, "facial_transformation_matrixes", None)
-            if mats:
+            pose, held = (np.asarray(mats[0]), False) if mats else (None, False)
+            if kinect and kinect is self.cap.head:
+                now = time.monotonic()
+                if mats:
+                    pose = kinect.face(pose, [(p.x, p.y) for p in r.face_landmarks[0]], self.cap.depth, now)
+                else:
+                    pose = kinect.hold(self.cap.depth, now)
+                    held = pose is not None
+                    if pose is None:
+                        self.cap.recheck()
+                if pose is not None:
+                    pose = self.cap.level(pose)
+                if not held:
+                    below = math.degrees(math.atan((r.face_landmarks[0][168].y * img.shape[0] - img.shape[0] / 2) / kinect.focal)) if mats else None
+                    self.cap.follow(below)
+                    if self.cap.moving and not mats:
+                        self.say("Looking for your face…")
+                    if self.cap.aim.recentre:
+                        self.cap.aim.recentre = False
+                        self.filter.center, self.filter.recent = None, []
+            if pose is not None:
                 if not self.face:
                     self.say("Tracking " + (self.cam_name or ""))
                 self.face = True
-                raw = pose_from_matrix(np.asarray(mats[0]).tolist())
+                raw = pose_from_matrix(pose.tolist())
                 self.last["raw"] = raw
                 self.last["lm"] = [(p.x, p.y) for i, p in enumerate(r.face_landmarks[0]) if i in (1, 33, 263, 61, 291, 199)] if r.face_landmarks else None
+                if held != self.held:
+                    self.held = held
+                    self.say("Turned away: holding the view" if held else "Tracking " + (self.cam_name or ""))
                 u = self.filter.update(raw, time.monotonic())
                 if u:
                     self.last["out"], self.last["rel"] = u["out"], u["rel"]
@@ -305,10 +351,13 @@ class Tracker:
             elif self.face:
                 self.face = False
                 self.filter.lost()
+                if kinect:
+                    kinect.lost()
+                self.held = False
                 self.last["out"], self.last["lm"], self.still = None, None, 0
                 self.say("No face in the picture.")
             wait = 1 / fps - (time.monotonic() - t_start)
-            if wait > 0:
+            if wait > 0 and not (kinect and fps >= 30):    # the Kinect's read() waits for its next picture itself
                 time.sleep(wait)
 
     def preview(self):
@@ -328,7 +377,9 @@ class Tracker:
             status = {"running": self.running, "camera": self.cam_name, "message": self.msg, "bad": self.bad,
                       "cameras": [c[0] for c in cameras()], "fps": self.fps if self.running else 0, "ms": round(self.ms),
                       "face": self.face, "sent": self.sent, "err": self.err, "raw": self.last["raw"], "out": self.last["out"],
-                      "rel": self.last["rel"], "preview": self.preview() if self.running else None, "native": True}
+                      "rel": self.last["rel"], "preview": self.preview() if self.running else None, "native": True,
+                      "depth": isinstance(self.cap, headkinect.KinectCapture), "infrared": bool(getattr(self.cap, "infrared", False)),
+                      "tilt": round(self.cap.aim.angle) if getattr(self.cap, "aim", None) else None}
             try:
                 r = self.post("/api/headhost/report", {"status": status})
                 st = r.get("settings")
