@@ -888,6 +888,43 @@ def udp_tx():
 # and the window; taps come back as mouse clicks on that display. The phone connects over adb (USB or
 # Wireless debugging) with Android Auto's "head unit server" running. No Bluetooth.
 DHU_DIR = os.path.join(DATA_DIR, "dhu")
+
+
+def usb_phone_serial():
+    """The serial of the phone the head unit should use, or "" to let it scan every device.
+    A bare --usb sends the accessory-mode request to anything that answers, and a Kinect answers
+    and then hangs the scan, so on Linux the phone is picked out by its adb/MTP interface."""
+    want = str(config.get("aa_usb_serial") or "").strip()
+    if want or WINDOWS:
+        return want
+    root = "/sys/bus/usb/devices"
+    try:
+        names = sorted(os.listdir(root))
+    except OSError:
+        return ""
+    def read(path):
+        try:
+            with open(path) as f:
+                return f.read().strip()
+        except OSError:
+            return ""
+    for n in names:
+        d = os.path.join(root, n)
+        serial = read(os.path.join(d, "serial"))
+        if ":" in n or not serial:
+            continue
+        vid, pid = read(os.path.join(d, "idVendor")), read(os.path.join(d, "idProduct"))
+        if vid == "18d1" and pid.startswith("2d0"):         # already in accessory mode
+            return serial
+        for i in names:
+            if not i.startswith(n + ":"):
+                continue
+            cls = tuple(read(os.path.join(root, i, k)) for k in
+                        ("bInterfaceClass", "bInterfaceSubClass", "bInterfaceProtocol"))
+            label = read(os.path.join(root, i, "interface")).upper()
+            if cls == ("ff", "42", "01") or "MTP" in label or cls == ("06", "01", "01"):   # adb, MTP, PTP
+                return serial
+    return ""
 AA_DISPLAY, AA_W, AA_H, AA_FPS = ":87", 1280, 720, 10
 FRAME_PORT = int(os.environ.get("BEAMDECK_FRAME_PORT", "47133"))          # the game reads frames here over plain TCP (its web views can't load from the network)
 game_frame_clients = set()
@@ -1095,7 +1132,9 @@ def aa_run():
             # stdin must stay open: the DHU reads console commands and quits on end of input
             # USB (default): the phone switches to accessory mode like it does for a real car, so Android Auto's
             # developer mode isn't needed. adb: the developer "head unit server" (also works over Wi-Fi adb).
-            dhu = subprocess.Popen([os.path.join(DHU_DIR, exe), "--usb" if usb else "--adb", "-c",
+            serial = usb_phone_serial() if usb else ""
+            dhu = subprocess.Popen([os.path.join(DHU_DIR, exe),
+                                    ("--usb=" + serial if serial else "--usb") if usb else "--adb", "-c",
                                     os.path.join(DHU_DIR, "config", "default_720p.ini")],
                                    cwd=DHU_DIR, env=env, stdin=subprocess.PIPE,
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

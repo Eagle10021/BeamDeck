@@ -9,9 +9,15 @@ All the shift logic lives here (stops, schedule, passengers, comfort, score) so 
 game: `--sim 111-1-4` drives a simulated bus along the route.
 Route packs come from bake_routes.py (~/.local/share/realroutes/<agency>/). Standard library only.
 """
-import argparse, bisect, ipaddress, json, math, os, random, re, socket, threading, time
+import argparse, bisect, ipaddress, json, math, os, random, re, socket, threading, time, traceback
 from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+def _finite(text):
+    """JSON number → float, with infinity/NaN (a wrecked car's speed) read as missing."""
+    v = float(text)
+    return v if math.isfinite(v) else None
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GAME_PORT, MY_PORT, HTTP_PORT = 47150, int(os.environ.get("BEAMDECK_ROUTES_UDP", 47151)), 47152
@@ -765,9 +771,15 @@ class Helper:
         while True:
             data, _ = self.sock.recvfrom(65536)
             try:
-                m = json.loads(data)
+                m = json.loads(data, parse_constant=lambda c: None, parse_float=_finite)
             except ValueError:
                 continue
+            try:
+                self._on_game(m)
+            except Exception:                   # one bad message must never stop the game link
+                traceback.print_exc()
+
+    def _on_game(self, m):
             with self.lock:
                 if m.get("type") == "pose":
                     self.game = m | {"seen": time.time()}
